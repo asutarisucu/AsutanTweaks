@@ -50,6 +50,7 @@ import net.minecraft.block.RedstoneWireBlock;
 import net.minecraft.block.TntBlock;
 import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.WallBlock;
+import net.minecraft.block.piston.PistonBehavior;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.item.ItemStack;
@@ -97,9 +98,11 @@ import net.minecraft.world.chunk.WorldChunk;
 //$$ import net.minecraft.world.level.block.piston.PistonBaseBlock;
 //$$ import net.minecraft.world.level.block.state.BlockState;
 //$$ import net.minecraft.world.level.chunk.LevelChunk;
+//$$ import net.minecraft.world.level.material.PushReaction;
 //#endif
 import org.joml.Matrix4f;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -114,7 +117,7 @@ import java.util.Set;
  * The area is the horizontal rectangle of the Litematica selection or of two
  * typed corners, from Y -59 (or the bottom of the world, when that is higher)
  * to Max Y. Blocks above Max Y inside the area are kept apart as "above" so
- * they can be highlighted too. Its shorter side is
+ * they can be highlighted too, leaving out blocks a piston breaks. Its shorter side is
  * the width and its longer side the length. Every non-air block inside is
  * listed by type in the order found; the types picked in the screen are
  * outlined through walls, like Litematica's Verify. Waterlogged and immovable
@@ -122,7 +125,7 @@ import java.util.Set;
  *
  * Immovable blocks, glazed terracotta, blocks a redstone signal changes, walls
  * and fences start picked, and the screen lists them first. In Eater Mode
- * blast-resistant blocks take their place. Outside Eater Mode, columns of
+ * blast-resistant blocks a piston does not break take their place. Outside Eater Mode, columns of
  * falling blocks at least Falling Stack Height tall are highlighted as well.
  *
  * Lava is only looked for in the overworld. There the lava check covers the
@@ -159,8 +162,21 @@ public final class TrencherVerifier {
      */
     private static final int MIN_Y = -59;
 
-    /** Opacity of the fill drawn over highlighted blocks. */
-    private static final float FILL_ALPHA = 0.35f;
+    /**
+     * Camera distances over which a highlight goes from faint to strong. Near
+     * blocks are faint so a row of them lined up with the view stays readable,
+     * and far ones are strong so they can be found.
+     */
+    private static final double FADE_NEAR = 8, FADE_FAR = 128;
+    /** Steps between faint and strong; each step is drawn as one batch. */
+    private static final int FADE_STEPS = 8;
+    /** Outline opacity on the nearest blocks, as a share of the colour's own. */
+    private static final float NEAR_OUTLINE = 0.2f;
+    /** Fill opacity on the nearest and on far blocks. */
+    private static final float NEAR_FILL = 0.08f, FAR_FILL = 0.6f;
+
+    /** Side of the cubes blocks are grouped by for waypoints; blocks in touching cubes share one. */
+    private static final int WAYPOINT_CELL = 8;
 
     /** Highlighted positions looked at again per tick to drop blocks that were removed. */
     private static final int SWEEP_PER_TICK = 4096;
@@ -361,6 +377,113 @@ public final class TrencherVerifier {
         rebuildHighlight();
     }
 
+    // ── waypoints ────────────────────────────────────────────────
+
+    /**
+     * What adding a card's waypoints did: waypoints made, earlier waypoints whose
+     * name changed, and earlier waypoints taken off because no blocks were left on them.
+     */
+    public record WaypointResult(int added, int renamed, int removed) {}
+
+    /** Xaero's Minimap is not installed. */
+    public static final WaypointResult WAYPOINTS_MISSING = new WaypointResult(-1, 0, 0);
+    /** Xaero's Minimap is installed but takes no waypoints now, or its classes did not match. */
+    public static final WaypointResult WAYPOINTS_UNAVAILABLE = new WaypointResult(-2, 0, 0);
+
+    /** Puts a temporary Xaero's Minimap waypoint on each group of the entry's blocks. */
+    public static WaypointResult addWaypoints(Entry e, String name) {
+        return addWaypoints(e.positions, name);
+    }
+
+    /** Same as {@link #addWaypoints(Entry, String)} for the "lava", "above" or "stack" card. */
+    public static WaypointResult addWaypoints(String fixedId, String name) {
+        Result r = result;
+        if (r == null) return new WaypointResult(0, 0, 0);
+        return addWaypoints(switch (fixedId) {
+            case "lava" -> r.lava;
+            case "above" -> r.above;
+            default -> r.stacks;
+        }, name);
+    }
+
+    private static WaypointResult addWaypoints(LongArrayList positions, String name) {
+        if (!sameWorld()) return WAYPOINTS_UNAVAILABLE;
+//#if MC < 260100
+        double scale = MinecraftClient.getInstance().world.getDimension().coordinateScale();
+//#else
+//$$     double scale = Minecraft.getInstance().level.dimensionType().coordinateScale();
+//#endif
+        // With no blocks left the card is still passed on, so its old waypoints are taken off.
+        return XaeroWaypoints.add(groups(positions), name, scale);
+    }
+
+    /**
+     * Groups blocks for waypoints. The blocks are put in cubes of {@link #WAYPOINT_CELL},
+     * and cubes that touch, edges and corners included, make one group. Each
+     * group's waypoint sits on its block nearest the group's middle.
+     */
+    private static List<XaeroWaypoints.Group> groups(LongArrayList positions) {
+        Map<Long, LongArrayList> cells = new HashMap<>();
+        for (int i = 0; i < positions.size(); i++) {
+            BlockPos p = unpack(positions.getLong(i));
+            long cell = BlockPos.asLong(Math.floorDiv(p.getX(), WAYPOINT_CELL),
+                    Math.floorDiv(p.getY(), WAYPOINT_CELL), Math.floorDiv(p.getZ(), WAYPOINT_CELL));
+            cells.computeIfAbsent(cell, k -> new LongArrayList()).add(positions.getLong(i));
+        }
+        List<XaeroWaypoints.Group> out = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        ArrayDeque<Long> queue = new ArrayDeque<>();
+        for (Long start : cells.keySet()) {
+            if (!seen.add(start)) continue;
+            LongArrayList group = new LongArrayList();
+            Set<Long> groupCells = new HashSet<>(), near = new HashSet<>();
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                long cell = queue.poll();
+                group.addAll(cells.get(cell));
+                groupCells.add(cell);
+                BlockPos c = unpack(cell);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            long n = BlockPos.asLong(c.getX() + dx, c.getY() + dy, c.getZ() + dz);
+                            near.add(n);
+                            if (cells.containsKey(n) && seen.add(n)) queue.add(n);
+                        }
+                    }
+                }
+            }
+            int[] s = spot(group);
+            out.add(new XaeroWaypoints.Group(s[0], s[1], s[2], group.size(), groupCells, near));
+        }
+        return out;
+    }
+
+    /** {x, y, z} of the group's block nearest its middle. */
+    private static int[] spot(LongArrayList group) {
+        double sx = 0, sy = 0, sz = 0;
+        for (int i = 0; i < group.size(); i++) {
+            BlockPos p = unpack(group.getLong(i));
+            sx += p.getX();
+            sy += p.getY();
+            sz += p.getZ();
+        }
+        int n = group.size();
+        double mx = sx / n, my = sy / n, mz = sz / n;
+        BlockPos best = null;
+        double bestD = Double.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            BlockPos p = unpack(group.getLong(i));
+            double dx = p.getX() - mx, dy = p.getY() - my, dz = p.getZ() - mz;
+            double d = dx * dx + dy * dy + dz * dz;
+            if (d < bestD) {
+                bestD = d;
+                best = p;
+            }
+        }
+        return new int[] { best.getX(), best.getY(), best.getZ() };
+    }
+
     // ── area ─────────────────────────────────────────────────────
 
     /** @return {x1, z1, x2, z2}, or null with the reason in {@code why[0]} */
@@ -517,6 +640,7 @@ public final class TrencherVerifier {
 //#else
 //$$                     if (state.is(Blocks.BEDROCK)) continue;
 //#endif
+                        if (leftOutAbove(state)) continue;
                         r.above.add(packed);
                         if (aboveSelected) highlightedAbove.add(unpack(packed));
                         continue;
@@ -560,6 +684,24 @@ public final class TrencherVerifier {
 //$$    return block instanceof FallingBlock || block instanceof BrushableBlock;
 //#else
         return block instanceof FallingBlock || block instanceof SuspiciousSandBlock;
+//#endif
+    }
+
+    /**
+     * Blocks above Max Y that are not counted: those a piston breaks, such as
+     * leaves, as they do not stop a Trencher. Lava and water stay counted, as
+     * they flow into the trench, though a piston breaks them too.
+     */
+    private static boolean leftOutAbove(BlockState state) {
+        return breaksWhenPushed(state) && state.getFluidState().isEmpty();
+    }
+
+    /** Blocks a piston breaks instead of pushing, such as leaves, kelp and water. */
+    private static boolean breaksWhenPushed(BlockState state) {
+//#if MC < 260100
+        return state.getPistonBehavior() == PistonBehavior.DESTROY;
+//#else
+//$$ return state.getPistonPushReaction() == PushReaction.DESTROY;
 //#endif
     }
 
@@ -625,7 +767,7 @@ public final class TrencherVerifier {
                 highlightedLava.remove(pos);
                 r.lava.rem(pos.asLong());
             }
-            if (state.isAir() && highlightedAbove.remove(pos)) r.above.rem(pos.asLong());
+            if ((state.isAir() || leftOutAbove(state)) && highlightedAbove.remove(pos)) r.above.rem(pos.asLong());
             if (!falls(state.getBlock()) && highlightedStacks.remove(pos)) r.stacks.rem(pos.asLong());
         }
     }
@@ -655,7 +797,7 @@ public final class TrencherVerifier {
             boolean defaultOn = immovable || block instanceof GlazedTerracottaBlock || reactsToRedstone(block)
                     || block instanceof WallBlock || block instanceof FenceBlock;
             e = new Entry(block, id, block.getName().getString(), water, immovable,
-                    defaultOn, resistance >= TNT_PROOF_RESISTANCE);
+                    defaultOn, resistance >= TNT_PROOF_RESISTANCE && !breaksWhenPushed(state));
             r.byId.put(id, e);
             r.entries.add(e);
         }
@@ -750,11 +892,63 @@ public final class TrencherVerifier {
         }
     }
 
-    /** A see-through fill so the blocks stand out from afar, plus the outline. */
+    /**
+     * Distance batches of one highlighted set. They are made again when the set
+     * grows or shrinks, the camera moves {@link #FADE_REDO_MOVE} blocks, or
+     * {@link #FADE_REDO_NS} passes, not every frame.
+     */
+    private static final class Fade {
+        Set<BlockPos>[] steps;
+        int size = -1;
+        double x, y, z;
+        long at;
+    }
+
+    private static final double FADE_REDO_MOVE = 2;
+    private static final long FADE_REDO_NS = 1_000_000_000L;
+    private static final Map<Set<BlockPos>, Fade> fades = new IdentityHashMap<>();
+
+    /**
+     * A see-through fill plus the outline, both fainter near the camera and
+     * stronger far away. The blocks are split by distance into
+     * {@link #FADE_STEPS} batches, each drawn with its own opacity.
+     */
     private static void drawSet(Set<BlockPos> set, Color color, Matrix4f viewRot,
                                 double camX, double camY, double camZ) {
         if (set.isEmpty()) return;
-        WorldRenderer.renderBlockFills(set, color.withAlpha(FILL_ALPHA), false, viewRot, camX, camY, camZ);
-        WorldRenderer.renderBlockOutlinesThroughWalls(set, color, 0.0025, viewRot, camX, camY, camZ);
+        Fade f = fades.computeIfAbsent(set, k -> new Fade());
+        long now = System.nanoTime();
+        double mx = camX - f.x, my = camY - f.y, mz = camZ - f.z;
+        if (f.steps == null || f.size != set.size() || now - f.at > FADE_REDO_NS
+                || mx * mx + my * my + mz * mz > FADE_REDO_MOVE * FADE_REDO_MOVE) {
+            f.steps = fadeSteps(set, camX, camY, camZ);
+            f.size = set.size();
+            f.x = camX;
+            f.y = camY;
+            f.z = camZ;
+            f.at = now;
+        }
+        for (int i = 0; i < FADE_STEPS; i++) {
+            if (f.steps[i] == null) continue;
+            float t = i / (float) (FADE_STEPS - 1);
+            float fill = NEAR_FILL + (FAR_FILL - NEAR_FILL) * t;
+            float outline = color.a() * (NEAR_OUTLINE + (1 - NEAR_OUTLINE) * t);
+            WorldRenderer.renderBlockFills(f.steps[i], color.withAlpha(fill), false, viewRot, camX, camY, camZ);
+            WorldRenderer.renderBlockOutlinesThroughWalls(f.steps[i], color.withAlpha(outline), 0.0025, viewRot, camX, camY, camZ);
+        }
+    }
+
+    /** New sets each time: on 26.2 the drawing runs later in the frame, so sets in use are not changed. */
+    @SuppressWarnings("unchecked")
+    private static Set<BlockPos>[] fadeSteps(Set<BlockPos> set, double camX, double camY, double camZ) {
+        Set<BlockPos>[] steps = new Set[FADE_STEPS];
+        for (BlockPos p : set) {
+            double dx = p.getX() + 0.5 - camX, dy = p.getY() + 0.5 - camY, dz = p.getZ() + 0.5 - camZ;
+            double t = (Math.sqrt(dx * dx + dy * dy + dz * dz) - FADE_NEAR) / (FADE_FAR - FADE_NEAR);
+            int i = (int) Math.round(Math.max(0, Math.min(1, t)) * (FADE_STEPS - 1));
+            if (steps[i] == null) steps[i] = new HashSet<>();
+            steps[i].add(p);
+        }
+        return steps;
     }
 }

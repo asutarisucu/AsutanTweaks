@@ -78,7 +78,10 @@ public class TweaksConfigScreen extends Screen {
     private static final String[] TAB_KEYS = { "ui.tab.all", "ui.tab.features", "ui.tab.options", "ui.tab.hotkeys" };
     private static final String[] CBR_TAB_KEYS = { "ui.cbr.tab.common", "ui.cbr.tab.rec" };
     private static final String[] TRENCHER_TAB_KEYS = { "ui.trencher.tab.settings" };
-    private static final int RESULT_ROW_H = 27, CHIP_H = 16, TRENCHER_INFO_H = 46;
+    private static final int RESULT_ROW_H = 27, CHIP_H = 16, TRENCHER_INFO_H = 22;
+    /** Speed in GUI pixels per second, and gap between the end and the next start, of text that scrolls on hover. */
+    private static final float MARQUEE_SPEED = 30f;
+    private static final int MARQUEE_GAP = 40;
     private static int lastTab = 0;
     private static int lastCbrTab = 0;
     /** null follows the space available; set once the player clicks the header. */
@@ -98,6 +101,15 @@ public class TweaksConfigScreen extends Screen {
     private int[] resultRect;
     /** {x, y, w, h} of the select-all button. */
     private int[] selectAllRect;
+    /** {x, y, w, h} of the menu a right click on a card opens, and that card: a fixed row id or an Entry. */
+    private int[] cardMenuRect;
+    private Object cardMenuCard;
+    /** Whether the one-line text under the Trencher Verify list is shown; kept while the game runs. */
+    private static boolean trencherInfoOpen = true;
+    /** When the mouse came onto that text, for scrolling it; -1 while it is elsewhere. */
+    private long infoHoverAt = -1;
+    /** The text that scrolled last, so another text starts from its beginning. */
+    private String marqueeText;
     private float resultScroll, resultScrollTarget;
     private int resultMaxScroll;
 
@@ -371,6 +383,7 @@ public class TweaksConfigScreen extends Screen {
         }
         drawSearch(g);
         drawList(g, imx, imy);
+        if (cardMenuRect != null) drawCardMenu(g, mx, my);
 
         if (popup) drawPopups(g, mx, my, now);
         drawToast(g, now);
@@ -1180,15 +1193,17 @@ public class TweaksConfigScreen extends Screen {
             endPanel(g);
         }
 
-        int infoY = bottom - TRENCHER_INFO_H;
-        if (beginPanel(g, 40, listX + listW / 2f, infoY + TRENCHER_INFO_H / 2f)) {
-            Widgets.panel(g, listX, infoY, listW, TRENCHER_INFO_H, 12, closing());
-            String info = selected != null ? selected.detail() : Lang.get("ui.trencher.hint");
-            int ty = infoY + 7;
-            for (String line : g.wrap(info, listW - 20)) {
-                if (ty > infoY + TRENCHER_INFO_H - 12) break;
-                g.text(line, listX + 10, ty, Widgets.TEXT_DIM, false, false);
-                ty += 11;
+        // One line under the list; folded, only its label and the arrow are left.
+        int infoY = bottom - TRENCHER_INFO_H, infoW = trencherInfoW();
+        if (beginPanel(g, 40, listX + infoW / 2f, infoY + TRENCHER_INFO_H / 2f)) {
+            Widgets.panel(g, listX, infoY, infoW, TRENCHER_INFO_H, 11, closing());
+            boolean hover = Widgets.inside(mx, my, listX, infoY, infoW, TRENCHER_INFO_H);
+            chevron(g, listX + infoW - 18, infoY + 8, trencherInfoOpen, hover && (!trencherInfoOpen || mx >= listX + infoW - 26));
+            if (trencherInfoOpen) {
+                String info = selected != null ? selected.detail() : Lang.get("ui.trencher.hint");
+                marquee(g, info, listX + 10, infoY + 7, listX + infoW - 26, hover);
+            } else {
+                g.text(Lang.get("ui.trencher.info"), listX + 10, infoY + 7, Widgets.TEXT_DIM, false, false);
             }
             endPanel(g);
         }
@@ -1200,6 +1215,29 @@ public class TweaksConfigScreen extends Screen {
             Widgets.button(g, b[0], btnY, b[3], 20, Lang.get("ui.trencher.scan"), mx, my, false);
             endPanel(g);
         }
+    }
+
+    private int trencherInfoW() {
+        return trencherInfoOpen ? listW : Gfx.textWidth(Lang.get("ui.trencher.info"), false) + 36;
+    }
+
+    /** One line of text, cut short; while the mouse is on it, a line too long to fit scrolls along. */
+    private void marquee(Gfx g, String s, int x0, int y, int x1, boolean hover) {
+        int w = g.width(s), room = x1 - x0;
+        if (!hover || !s.equals(marqueeText)) infoHoverAt = -1;
+        marqueeText = s;
+        if (!hover || w <= room) {
+            g.text(g.ellipsize(s, room), x0, y, Widgets.TEXT_DIM, false, false);
+            return;
+        }
+        long now = System.nanoTime();
+        if (infoHoverAt < 0) infoHoverAt = now;
+        int loop = w + MARQUEE_GAP;
+        int off = (int) ((now - infoHoverAt) / 1e9 * MARQUEE_SPEED % loop);
+        g.scissor(x0, y - 2, x1, y + 10);
+        g.text(s, x0 - off, y, Widgets.TEXT_DIM, false, false);
+        g.text(s, x0 - off + loop, y, Widgets.TEXT_DIM, false, false);
+        g.unscissor();
     }
 
     /** {scan x, clear x, done x, side button width, done width}, shrinking evenly when narrow. */
@@ -1276,6 +1314,14 @@ public class TweaksConfigScreen extends Screen {
         return out;
     }
 
+    private static String fixedLabel(TrencherVerifier.Result r, String id) {
+        return switch (id) {
+            case "lava" -> Lang.get("ui.trencher.lava");
+            case "above" -> Lang.format("ui.trencher.above", r.maxY);
+            default -> Lang.get("ui.trencher.stack");
+        };
+    }
+
     /** The block's name, plus which of its cards this is when the block has several. */
     private static String entryLabel(TrencherVerifier.Entry e) {
         String s = e.name;
@@ -1311,13 +1357,13 @@ public class TweaksConfigScreen extends Screen {
                     && my >= y0 && my < y1;
             String fixedId = i < fixed.size() ? fixed.get(i) : "";
             if (fixedId.equals("lava")) {
-                drawResultCard(g, x0, y, x1, "lava", TrencherVerifier.lavaIcon(), Lang.get("ui.trencher.lava"),
+                drawResultCard(g, x0, y, x1, "lava", TrencherVerifier.lavaIcon(), fixedLabel(r, "lava"),
                         r.lavaCount(), TrencherVerifier.isLavaSelected(), lavaColor, hover);
             } else if (fixedId.equals("above")) {
-                drawResultCard(g, x0, y, x1, "above", TrencherVerifier.aboveIcon(), Lang.format("ui.trencher.above", r.maxY),
+                drawResultCard(g, x0, y, x1, "above", TrencherVerifier.aboveIcon(), fixedLabel(r, "above"),
                         r.aboveCount(), TrencherVerifier.isAboveSelected(), aboveColor, hover);
             } else if (fixedId.equals("stack")) {
-                drawResultCard(g, x0, y, x1, "stack", TrencherVerifier.stackIcon(), Lang.get("ui.trencher.stack"),
+                drawResultCard(g, x0, y, x1, "stack", TrencherVerifier.stackIcon(), fixedLabel(r, "stack"),
                         r.stackCount(), TrencherVerifier.isStackSelected(), stackColor, hover);
             } else {
                 TrencherVerifier.Entry e = entries.get(i - fixed.size());
@@ -1354,6 +1400,15 @@ public class TweaksConfigScreen extends Screen {
 
 
     private boolean clickTrencherSide(int mx, int my) {
+        // The arrow folds and unfolds the line under the list; folded, the whole of it does.
+        int infoY = height - M - TRENCHER_INFO_H, infoW = trencherInfoW();
+        if (Widgets.inside(mx, my, listX, infoY, infoW, TRENCHER_INFO_H)) {
+            if (!trencherInfoOpen || mx >= listX + infoW - 26) {
+                trencherInfoOpen = !trencherInfoOpen;
+                infoHoverAt = -1;
+            }
+            return true;
+        }
         int btnY = height - M - 20;
         int[] b = trencherButtons();
         if (Widgets.inside(mx, my, b[2], btnY, b[4], 20)) {
@@ -1374,20 +1429,80 @@ public class TweaksConfigScreen extends Screen {
             if (r != null) toggleAllShown(r);
             return true;
         }
-        if (r != null && resultRect != null
-                && Widgets.inside(mx, my, resultRect[0], resultRect[1], resultRect[2] - resultRect[0], resultRect[3] - resultRect[1])) {
-            int off = my - resultRect[1] + Math.round(resultScroll);
-            int i = off / RESULT_ROW_H;
-            List<TrencherVerifier.Entry> entries = orderedEntries(r);
-            List<String> fixed = fixedRows(r);
-            // The gap under each card belongs to no card.
-            if (off % RESULT_ROW_H < RESULT_ROW_H - 3 && i >= 0 && i < entries.size() + fixed.size()) {
-                if (i < fixed.size()) setFixedSelected(fixed.get(i), !fixedSelected(fixed.get(i)));
-                else TrencherVerifier.toggle(entries.get(i - fixed.size()));
-            }
+        if (r != null && inResultList(mx, my)) {
+            Object card = cardAt(r, mx, my);
+            if (card instanceof String id) setFixedSelected(id, !fixedSelected(id));
+            else if (card instanceof TrencherVerifier.Entry e) TrencherVerifier.toggle(e);
             return true;
         }
         return mx >= listX + listW + GAP;
+    }
+
+    private boolean inResultList(int mx, int my) {
+        return resultRect != null
+                && Widgets.inside(mx, my, resultRect[0], resultRect[1], resultRect[2] - resultRect[0], resultRect[3] - resultRect[1]);
+    }
+
+    /** The card under the mouse: "lava", "above", "stack", an Entry, or null. */
+    private Object cardAt(TrencherVerifier.Result r, int mx, int my) {
+        if (r == null || !inResultList(mx, my)) return null;
+        int off = my - resultRect[1] + Math.round(resultScroll);
+        int i = off / RESULT_ROW_H;
+        List<String> fixed = fixedRows(r);
+        List<TrencherVerifier.Entry> entries = orderedEntries(r);
+        // The gap under each card belongs to no card.
+        if (off % RESULT_ROW_H >= RESULT_ROW_H - 3 || i < 0 || i >= entries.size() + fixed.size()) return null;
+        return i < fixed.size() ? fixed.get(i) : entries.get(i - fixed.size());
+    }
+
+    /** Opens the card's menu under the mouse; false when no card is there. */
+    private boolean openCardMenu(int mx, int my) {
+        Object card = cardAt(TrencherVerifier.result(), mx, my);
+        if (card == null) return false;
+        int w = Gfx.textWidth(Lang.get("ui.trencher.add_waypoints"), false) + 20, h = 20;
+        cardMenuRect = new int[] { Math.min(mx, width - w - 2), Math.min(my, height - h - 2), w, h };
+        cardMenuCard = card;
+        return true;
+    }
+
+    private void closeCardMenu() {
+        cardMenuRect = null;
+        cardMenuCard = null;
+    }
+
+    private void drawCardMenu(Gfx g, int mx, int my) {
+        int[] m = cardMenuRect;
+        g.push();
+        g.raise();
+        Widgets.panel(g, m[0], m[1], m[2], m[3], 8, false);
+        if (Widgets.inside(mx, my, m[0], m[1], m[2], m[3])) g.rounded(m[0] + 2, m[1] + 2, m[2] - 4, m[3] - 4, 6, 0x24FFFFFF);
+        g.text(Lang.get("ui.trencher.add_waypoints"), m[0] + 10, m[1] + 6, Widgets.TEXT, false, false);
+        g.pop();
+    }
+
+    private static int cardCount(TrencherVerifier.Result r, Object card) {
+        if (card instanceof TrencherVerifier.Entry e) return e.count();
+        return switch ((String) card) {
+            case "lava" -> r.lavaCount();
+            case "above" -> r.aboveCount();
+            default -> r.stackCount();
+        };
+    }
+
+    private void addCardWaypoints(Object card) {
+        TrencherVerifier.Result r = TrencherVerifier.result();
+        if (r == null) return;
+        TrencherVerifier.WaypointResult w = card instanceof TrencherVerifier.Entry e
+                ? TrencherVerifier.addWaypoints(e, entryLabel(e))
+                : TrencherVerifier.addWaypoints((String) card, fixedLabel(r, (String) card));
+        if (w == TrencherVerifier.WAYPOINTS_MISSING) showToast(Lang.get("ui.trencher.waypoints_missing"), true);
+        else if (w == TrencherVerifier.WAYPOINTS_UNAVAILABLE) showToast(Lang.get("ui.trencher.waypoints_unavailable"), true);
+        else if (w.removed() > 0) showToast(Lang.format("ui.trencher.waypoints_changed", w.added(), w.renamed(), w.removed()), false);
+        else if (w.added() == 0 && w.renamed() == 0 && cardCount(r, card) == 0) showToast(Lang.get("ui.trencher.waypoints_none"), true);
+        else if (w.added() == 0 && w.renamed() == 0) showToast(Lang.get("ui.trencher.waypoints_unchanged"), false);
+        else if (w.renamed() == 0) showToast(Lang.format("ui.trencher.waypoints_added", w.added()), false);
+        else if (w.added() == 0) showToast(Lang.format("ui.trencher.waypoints_renamed", w.renamed()), false);
+        else showToast(Lang.format("ui.trencher.waypoints_added_renamed", w.added(), w.renamed()), false);
     }
 
     private void runTrencherScan() {
@@ -1628,6 +1743,16 @@ public class TweaksConfigScreen extends Screen {
             if (btn == 0 && !listEditor.mouseDown(mx, my)) listEditor = null;
             return true;
         }
+        // Any click closes the card menu; a left click on its item runs it.
+        if (cardMenuRect != null) {
+            int[] m = cardMenuRect;
+            Object card = cardMenuCard;
+            closeCardMenu();
+            if (btn == 0 && Widgets.inside(mx, my, m[0], m[1], m[2], m[3])) addCardWaypoints(card);
+            // A right click on another card opens that card's menu at once.
+            if (btn == 1 && trencherMode) openCardMenu(mx, my);
+            return true;
+        }
 
         // Preview navigation takes every button.
         if (inPreview(mx, my)) {
@@ -1648,8 +1773,9 @@ public class TweaksConfigScreen extends Screen {
             return true;
         }
 
-        // Right click steps option lists backwards.
+        // Right click opens a Trencher Verify card's menu, and steps option lists backwards.
         if (btn == 1) {
+            if (trencherMode && openCardMenu(mx, my)) return true;
             Row row = rowAt(mx, my);
             if (row != null && row.entry.config instanceof OptionListConfig<?> olc) {
                 int[] c = controlRect(row.entry, listX, rowScreenY(row), listW, row.h);
@@ -2017,6 +2143,8 @@ public class TweaksConfigScreen extends Screen {
             return true;
         }
         if (colorWheel != null || placing != Action.NONE) return true;
+        // The card menu would no longer sit on its card.
+        closeCardMenu();
         if (inPreview(mx, my)) {
             if (amount != 0) {
                 double zoom = Configs.Generic.CBR_ZOOM.getDoubleValue() * Math.pow(1.1, amount);
@@ -2049,6 +2177,10 @@ public class TweaksConfigScreen extends Screen {
         }
         if (listEditor != null) {
             if (!listEditor.key(keyCode)) listEditor = null;
+            return true;
+        }
+        if (cardMenuRect != null && keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            closeCardMenu();
             return true;
         }
         if (recEntry != null) {
