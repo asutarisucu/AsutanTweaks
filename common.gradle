@@ -37,6 +37,7 @@ if (mcVersion < 260100) {
 
 String MOD_DEP          = mcVersion >= 260100 ? 'implementation' : 'modImplementation'
 String MOD_COMPILE_ONLY = mcVersion >= 260100 ? 'compileOnly'    : 'modCompileOnly'
+String MOD_RUNTIME_ONLY = mcVersion >= 260100 ? 'runtimeOnly'    : 'modRuntimeOnly'
 
 dependencies {
 	// loom
@@ -50,14 +51,19 @@ dependencies {
 
 	add(MOD_DEP, "maven.modrinth:modmenu:${project.modmenu_version}")
 	// malilib kept as compile-only so transitive APIs (ItemType, tweakermore interfaces) resolve;
-	// it is provided at runtime via litematica/tweakeroo transitive deps.
+	// The Modrinth maven does not pull it in transitively, so runClient needs it explicitly.
 	add(MOD_COMPILE_ONLY, "maven.modrinth:malilib:${project.malilib_version}")
+	add(MOD_RUNTIME_ONLY, "maven.modrinth:malilib:${project.malilib_version}")
 	add(MOD_DEP, "maven.modrinth:tweakeroo:${project.tweakeroo_version}")
 	add(MOD_DEP, "maven.modrinth:tweakermore:${project.tweakermore_version}")
 	add(MOD_DEP, "maven.modrinth:item-scroller:${project.itemscroller_version}")
 	add(MOD_DEP, "maven.modrinth:litematica:${project.litematica_version}")
 
 	add(MOD_DEP, "me.fallenbreath:conditional-mixin-fabric:${project.conditionalmixin_version}")
+
+	testImplementation platform("org.junit:junit-bom:${project.junit_version}")
+	testImplementation 'org.junit.jupiter:junit-jupiter'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 //	include(annotationProcessor(implementation("io.github.llamalad7:mixinextras-fabric:${project.mixinextras_version}")))
 }
 
@@ -190,6 +196,10 @@ java {
 		targetCompatibility = JAVA_COMPATIBILITY
 	}
 	withSourcesJar()
+}
+
+test {
+	useJUnitPlatform()
 }
 
 jar {

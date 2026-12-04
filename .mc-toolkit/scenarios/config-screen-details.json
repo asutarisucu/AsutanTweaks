@@ -1,0 +1,85 @@
+{
+  "name": "機能のパネルを押すと Details にその説明が出る",
+  "version": "1.19.4",
+  "setup": {
+    "client": {
+      "mode": "noop",
+      "world": "new"
+    },
+    "server": false
+  },
+  "steps": [
+    {
+      "input": {
+        "key": "Escape"
+      }
+    },
+    {
+      "waitFor": {
+        "ui": {
+          "screen": "GameMenuScreen"
+        }
+      },
+      "timeoutMs": 5000
+    },
+    {
+      "click": {
+        "ui": {
+          "text": "Mods"
+        }
+      }
+    },
+    {
+      "waitFor": {
+        "ui": {
+          "screen": "ModsScreen"
+        }
+      },
+      "timeoutMs": 5000
+    },
+    {
+      "click": {
+        "ui": {
+          "type": "texturedbuttonwidget",
+          "index": 1
+        }
+      }
+    },
+    {
+      "waitFor": {
+        "ui": {
+          "screen": "TweaksConfigScreen"
+        }
+      },
+      "timeoutMs": 5000
+    },
+    {
+      "wait": 1000
+    },
+    {
+      "click": {
+        "ui": {
+          "text": "ALL"
+        }
+      }
+    },
+    {
+      "wait": 500
+    },
+    {
+      "click": {
+        "ui": {
+          "text": "Last Use Cancel"
+        }
+      }
+    },
+    {
+      "waitFor": {
+        "ui": {
+          "contains": "When only one item"
+        }
+      },
+      "timeoutMs": 5000
+    }
+  ]
+}

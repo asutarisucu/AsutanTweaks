@@ -57,3 +57,5 @@ tasks.register('buildAndGather') {
 		}
 	}
 }
+
+apply from: 'gradle/mc-toolkit.gradle'

@@ -1,0 +1,17 @@
+.mc-toolkit/setup-files.txt
+.mc-toolkit/project.json
+.mc-toolkit/deps.md
+.mc-toolkit/features.md
+.mc-toolkit/mock/TweaksConfigScreen.html
+.mc-toolkit/scenarios/config-screen-open-modmenu.json
+.mc-toolkit/scenarios/config-screen-close.json
+.mc-toolkit/scenarios/config-screen-hotkeys-tab.json
+.mc-toolkit/scenarios/config-screen-details.json
+.mc-toolkit/scenarios/known-failing/config-screen-open-hotkey.json
+.mc-toolkit/baseline/arch.txt
+.mc-toolkit/baseline/lint.txt
+.mc-toolkit/baseline/mutation.txt
+gradle/mc-toolkit.gradle
+build.gradle
+common.gradle
+gradle.properties

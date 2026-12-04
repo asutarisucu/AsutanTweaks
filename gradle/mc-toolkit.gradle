@@ -1,0 +1,925 @@
+// mc-toolkit テストキット。利用者のプロジェクトに gradle/mc-toolkit.gradle として置き、
+// build.gradle の plugins ブロックの後で apply from: 'gradle/mc-toolkit.gradle' として読む。
+// 設定は .mc-toolkit/project.json。入れ方と各ルールは MinecraftAItoolkit の testkit/README.md。
+buildscript {
+	repositories {
+		mavenCentral()
+	}
+	dependencies {
+		classpath 'com.tngtech.archunit:archunit:1.5.1'
+		classpath 'com.github.javaparser:javaparser-core:3.28.2'
+	}
+}
+
+import java.util.function.Predicate
+import java.util.regex.Pattern
+import javax.xml.parsers.DocumentBuilderFactory
+import groovy.io.FileType
+import groovy.json.JsonSlurper
+import org.gradle.api.GradleException
+import org.gradle.api.Project
+import org.gradle.api.file.FileCollection
+import org.gradle.api.tasks.SourceSet
+import org.gradle.api.tasks.SourceSetContainer
+import com.tngtech.archunit.base.DescribedPredicate
+import com.tngtech.archunit.core.domain.Dependency
+import com.tngtech.archunit.core.domain.JavaClass
+import com.tngtech.archunit.core.domain.JavaClasses
+import com.tngtech.archunit.core.importer.ClassFileImporter
+import com.tngtech.archunit.lang.ArchRule
+import com.tngtech.archunit.lang.ViolationHandler
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.Node
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
+import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.body.VariableDeclarator
+import com.github.javaparser.ast.expr.BooleanLiteralExpr
+import com.github.javaparser.ast.expr.ClassExpr
+import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.ast.expr.LiteralExpr
+import com.github.javaparser.ast.expr.MethodCallExpr
+import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.expr.NormalAnnotationExpr
+import com.github.javaparser.ast.expr.NullLiteralExpr
+import com.github.javaparser.ast.expr.ObjectCreationExpr
+import com.github.javaparser.ast.expr.ThisExpr
+import com.github.javaparser.ast.stmt.AssertStmt
+import com.github.javaparser.ast.stmt.CatchClause
+import com.github.javaparser.ast.stmt.ThrowStmt
+import com.github.javaparser.ast.type.ClassOrInterfaceType
+import com.github.javaparser.ast.type.Type
+
+class McToolkit {
+	static final String SCRIPT_PATH = 'gradle/mc-toolkit.gradle'
+	static final List<String> GAME_PACKAGES = ['net.minecraft..', 'com.mojang..', 'net.fabricmc..', 'org.bukkit..', 'io.papermc..']
+	static final List<String> CLIENT_PACKAGES = ['net.minecraft.client..', 'com.mojang.blaze3d..', 'net.fabricmc.fabric..client..']
+	static final Set<String> TEST_ANNOTATIONS = ['Test', 'ParameterizedTest', 'RepeatedTest', 'TestFactory', 'TestTemplate'] as Set
+	static final Set<String> DISABLE_ANNOTATIONS = ['Disabled', 'Ignore'] as Set
+	static final Pattern ASSERTION = ~/^(assert.*|fail|verify.*|expect.*)$/
+	static final Set<String> REFLECTION = ['setAccessible', 'trySetAccessible', 'getDeclaredField', 'getDeclaredFields',
+		'getDeclaredMethod', 'getDeclaredMethods', 'getDeclaredConstructor', 'getDeclaredConstructors'] as Set
+	static final Set<String> EXPECTED_FIRST = ['assertEquals', 'assertNotEquals', 'assertArrayEquals', 'assertIterableEquals',
+		'assertLinesMatch', 'assertSame', 'assertNotSame'] as Set
+	static final Set<String> EXPECTED_CHAINED = ['isEqualTo', 'isNotEqualTo', 'isSameAs', 'isNotSameAs', 'containsExactly',
+		'hasSize', 'isEqualByComparingTo', 'isCloseTo'] as Set
+	static final Set<String> DELTA_ASSERTS = ['assertEquals', 'assertNotEquals', 'assertArrayEquals'] as Set
+	static final Set<String> TOLERANCE_CALLS = ['within', 'offset', 'byLessThan', 'withPrecision', 'withPercentage'] as Set
+
+	final Project project
+	final File root
+	final FileCollection pitestTool
+	Map config
+	String base
+	Map<String, List<Map>> results = [:]
+	private Map<Boolean, List<String>> pitTargetsMemo = [:]
+	private Boolean gitReadyMemo
+	private Set<String> changedMemo
+	private Set<String> mainClassesMemo
+
+	// 多版(preprocessor)のとき、単体テストと PIT を回すサブプロジェクトのパス(:<defaultVersion>)。1版のときは null
+	final String codePath
+
+	McToolkit(Project project, FileCollection pitestTool, String codePath) {
+		this.project = project
+		this.root = project.rootProject.projectDir
+		this.pitestTool = pitestTool
+		this.codePath = codePath
+	}
+
+	// 設定の時点で defaultVersion を読む(タスクの依存を組むため)。読めなければ null。足りないことは mcToolkitConfig が出す
+	static String defaultVersion(File root) {
+		try {
+			def json = new JsonSlurper().parse(new File(root, '.mc-toolkit/project.json'), 'UTF-8')
+			json instanceof Map && json.defaultVersion instanceof String ? json.defaultVersion : null
+		} catch (Exception ignored) {
+			null
+		}
+	}
+
+	boolean multi() { project.rootProject == project && !project.plugins.hasPlugin('java') }
+
+	// 単体テスト、クラスの出力、PIT のクラスパスを持つプロジェクト
+	Project codeProject() { codePath != null ? project.project(codePath) : project }
+
+	// ---- 設定 ----
+
+	String base() {
+		if (base == null) {
+			File f = new File(root, '.mc-toolkit/project.json')
+			if (!f.isFile()) {
+				throw new GradleException("mc-toolkit: ${rel(f)} が無いので止めた。basePackage を書いて置く(書き方は testkit/README.md)")
+			}
+			def json
+			try {
+				json = new JsonSlurper().parse(f, 'UTF-8')
+			} catch (Exception e) {
+				throw new GradleException("mc-toolkit: ${rel(f)} を JSON として読めない: ${e.message}")
+			}
+			if (!(json instanceof Map) || !(json.basePackage instanceof String) || !(json.basePackage ==~ /[A-Za-z_]\w*(\.[A-Za-z_]\w*)*/)) {
+				throw new GradleException("mc-toolkit: ${rel(f)} に basePackage(MOD のパッケージ名)が無い")
+			}
+			if (multi()) {
+				if (!(json.defaultVersion instanceof String) || project.findProject(":${json.defaultVersion}") == null) {
+					throw new GradleException("mc-toolkit: 多版のプロジェクトなので ${rel(f)} に defaultVersion(単体テストと PIT を回す版のサブプロジェクト名)が要る")
+				}
+			}
+			config = json
+			base = json.basePackage
+		}
+		base
+	}
+
+	List<String> setting(String key) {
+		base()
+		def v = config.testkit instanceof Map ? config.testkit[key] : null
+		v instanceof List ? v.collect { it.toString() } : []
+	}
+
+	// ---- ファイルとソースセット ----
+
+	String rel(File f) {
+		root.toPath().toAbsolutePath().relativize(f.toPath().toAbsolutePath()).toString().replace('\\', '/')
+	}
+
+	SourceSetContainer sourceSets() { codeProject().extensions.getByType(SourceSetContainer) }
+
+	// main と、Loom の splitEnvironmentSourceSets() が作る client
+	List<SourceSet> mainSets() { [sourceSets().getByName('main'), sourceSets().findByName('client')].findAll { it != null } }
+
+	// 多版のときは preprocessor の元のソース(ルートの src/<ソースセット>/java)を読む
+	List<File> mainSrcDirs() {
+		multi() ? ['main', 'client'].collect { new File(root, "src/${it}/java") } : mainSets().collectMany { it.java.srcDirs as List }
+	}
+
+	List<File> testSrcDirs() {
+		multi() ? [new File(root, 'src/test/java')] : sourceSets().getByName('test').java.srcDirs as List
+	}
+
+	static List<File> filesUnder(File dir, String suffix) {
+		List<File> out = []
+		if (dir.isDirectory()) dir.eachFileRecurse(FileType.FILES) { if (it.name.endsWith(suffix)) out << it }
+		out.sort()
+	}
+
+	static String className(File dir, File file, String suffix) {
+		String p = dir.toPath().relativize(file.toPath()).toString().replace('\\', '/')
+		p.substring(0, p.length() - suffix.length()).replace('/', '.')
+	}
+
+	Set<String> mainClasses() {
+		if (mainClassesMemo == null) {
+			mainClassesMemo = new HashSet<>()
+			mainSrcDirs().each { d -> filesUnder(d, '.java').each { mainClassesMemo << className(d, it, '.java') } }
+		}
+		mainClassesMemo
+	}
+
+	boolean under(String path, List<File> dirs) {
+		def p = new File(root, path).toPath().toAbsolutePath().normalize()
+		dirs.any { p.startsWith(it.toPath().toAbsolutePath().normalize()) }
+	}
+
+	// ---- git ----
+
+	String git(List<String> args) {
+		try {
+			Process p = new ProcessBuilder(['git', '-c', 'core.quotepath=false'] + args).directory(root).start()
+			def out = new ByteArrayOutputStream()
+			def err = new ByteArrayOutputStream()
+			p.waitForProcessOutput(out, err)
+			p.exitValue() == 0 ? out.toString('UTF-8') : null
+		} catch (IOException ignored) {
+			null
+		}
+	}
+
+	String baseRev() { (project.findProperty('mcToolkit.base') ?: 'HEAD').toString() }
+
+	boolean gitReady() {
+		if (gitReadyMemo == null) gitReadyMemo = git(['rev-parse', '--verify', '--quiet', baseRev() + '^{commit}']) != null
+		gitReadyMemo
+	}
+
+	// -PmcToolkit.staged=true: 基準と index を比べる。未ステージの変更と追跡していないファイルは見ない
+	boolean staged() { project.findProperty('mcToolkit.staged')?.toString() == 'true' }
+
+	// 基準のコミットから変わったファイル。root からの相対パス。
+	// 既定は作業ツリーとステージの両方と、追跡していない新しいファイル。staged のときはステージした変更だけ
+	Set<String> changed() {
+		if (changedMemo == null) {
+			changedMemo = new TreeSet<>()
+			if (gitReady()) {
+				List<String> outs = staged()
+					? [git(['diff', '--cached', '--name-only', '--no-renames', '--relative', baseRev(), '--'])]
+					: [git(['diff', '--name-only', '--no-renames', '--relative', baseRev(), '--']), git(['ls-files', '--others', '--exclude-standard'])]
+				outs.each { out -> out?.readLines()?.each { if (it.trim()) changedMemo << it.trim() } }
+			}
+		}
+		changedMemo
+	}
+
+	String baseText(String path) { git(['show', "${baseRev()}:./${path}".toString()]) }
+
+	// 今の中身。staged のときは index から読む。無ければ null
+	String currentText(String path) {
+		if (staged()) return git(['show', ":./${path}".toString()])
+		File f = new File(root, path)
+		f.isFile() ? f.getText('UTF-8') : null
+	}
+
+	// Lint で読むテストのファイル(root からの相対パス)。staged のときは index にあるものだけ
+	List<String> testFiles() {
+		if (staged() && gitReady()) {
+			List<String> out = []
+			testSrcDirs().each { d ->
+				git(['ls-files', '--', rel(d)])?.readLines()?.each { if (it.trim().endsWith('.java')) out << it.trim() }
+			}
+			return out.sort()
+		}
+		testSrcDirs().collectMany { d -> filesUnder(d, '.java').collect { rel(it) } }
+	}
+
+	// ---- 結果 ----
+
+	static Map v(String id, String message) { [id: id.toString(), message: message.toString()] }
+
+	static List<Map> uniq(List<Map> list) {
+		Set<String> seen = []
+		list.findAll { seen.add(it.id) }
+	}
+
+	// ---- ArchUnit ----
+
+	void runArch() {
+		String b = base()
+		List<File> dirs = mainSets().collectMany { it.output.classesDirs.files as List }.findAll { it.isDirectory() }
+		Set<String> clientClasses = new HashSet<>()
+		sourceSets().findByName('client')?.output?.classesDirs?.files?.each { d ->
+			filesUnder(d, '.class').each { clientClasses << className(d, it, '.class') }
+		}
+		List<Pattern> excluded = setting('archExcludedClasses').collect { glob(it) }
+		List<Map> found = []
+		if (!dirs.isEmpty()) {
+			JavaClasses classes = new ClassFileImporter().importPaths(dirs.collect { it.toPath() })
+			Closure<Boolean> inBase = { JavaClass c ->
+				(c.packageName == b || c.packageName.startsWith(b + '.')) && !excluded.any { it.matcher(c.name).matches() }
+			}
+			Closure<Boolean> isClient = { JavaClass c ->
+				String p = c.packageName
+				clientClasses.contains(c.name) || p == "${b}.client" || p.startsWith("${b}.client.") ||
+					p == "${b}.mixin.client" || p.startsWith("${b}.mixin.client.")
+			}
+			def baseClasses = DescribedPredicate.describe("classes in ${b}", { JavaClass c -> inBase(c) } as Predicate)
+			def commonClasses = DescribedPredicate.describe('not client', { JavaClass c -> inBase(c) && !isClient(c) } as Predicate)
+
+			dependencyViolations(found, 'core-game', 'core がゲームかローダーのクラスに依存している', classes,
+				ArchRuleDefinition.noClasses().that().resideInAPackage("${b}.core..").and(baseClasses)
+					.should().dependOnClassesThat().resideInAnyPackage(GAME_PACKAGES as String[]))
+			dependencyViolations(found, 'client-only', 'client 以外がクライアント専用のクラスに依存している', classes,
+				ArchRuleDefinition.noClasses().that(commonClasses)
+					.should().dependOnClassesThat().resideInAnyPackage(CLIENT_PACKAGES as String[]))
+			dependencyViolations(found, 'mixin-ref', 'mixin の外から mixin のクラスを参照している', classes,
+				ArchRuleDefinition.noClasses().that().resideOutsideOfPackage("${b}.mixin..").and(baseClasses)
+					.should().dependOnClassesThat().resideInAPackage("${b}.mixin.."))
+
+			// 循環は、パッケージの依存グラフの強連結成分の中の辺ごとに1件にする。成分が広がるときは必ず中の辺が増える。
+			// 成分ごとの id は、成分が縮む・割れるときにも変わるので使わない。
+			// ArchUnit の循環の検出は既定で 100 個で止まり、どの循環が出るかが回すたびに変わるので使わない
+			Map<String, Set<String>> graph = new TreeMap<>()
+			classes.each { JavaClass c ->
+				if (!inBase(c)) return
+				String from = c.packageName == b ? '(base)' : c.packageName.substring(b.length() + 1)
+				Set<String> to = graph.computeIfAbsent(from) { new TreeSet<>() }
+				c.directDependenciesFromSelf.each { Dependency d ->
+					JavaClass t = d.targetClass
+					if (!inBase(t)) return
+					String p = t.packageName == b ? '(base)' : t.packageName.substring(b.length() + 1)
+					if (p != from) to << p
+				}
+			}
+			stronglyConnected(graph).each { List<String> comp ->
+				comp.each { String from ->
+					graph[from].findAll { comp.contains(it) }.each { String to ->
+						found << v("arch:cycle-edge:${from} -> ${to}", "循環しているパッケージの間の依存: ${from} -> ${to}。" +
+							"成分: ${comp.join(', ')}。例: ${cycleThrough(graph, comp, from, to).join(' -> ')}")
+					}
+				}
+			}
+		}
+		results.arch = uniq(found)
+	}
+
+	// Tarjan の方法。2つ以上のパッケージを含む成分を、パッケージをソートした形で返す
+	static List<List<String>> stronglyConnected(Map<String, Set<String>> graph) {
+		Map<String, Integer> index = [:]
+		Map<String, Integer> low = [:]
+		Deque<String> stack = new ArrayDeque<>()
+		Set<String> onStack = []
+		List<List<String>> out = []
+		Closure visit
+		visit = { String n ->
+			index[n] = low[n] = index.size()
+			stack.push(n)
+			onStack << n
+			(graph[n] ?: []).each { String m ->
+				if (!index.containsKey(m)) {
+					visit(m)
+					low[n] = Math.min(low[n], low[m])
+				} else if (onStack.contains(m)) {
+					low[n] = Math.min(low[n], index[m])
+				}
+			}
+			if (low[n] == index[n]) {
+				List<String> comp = []
+				String m
+				while ((m = stack.pop()) != n) { onStack.remove(m); comp << m }
+				onStack.remove(n)
+				comp << n
+				if (comp.size() > 1) out << comp.sort()
+			}
+		}
+		graph.keySet().each { if (!index.containsKey(it)) visit(it) }
+		out.sort { it.join(',') }
+	}
+
+	// 辺 from -> to を通る最短の循環。説明に例として出す
+	static List<String> cycleThrough(Map<String, Set<String>> graph, List<String> comp, String from, String to) {
+		Map<String, String> prev = [(to): null]
+		Deque<String> queue = new ArrayDeque<>([to])
+		while (!queue.isEmpty()) {
+			String n = queue.poll()
+			if (n == from) break
+			for (String m : graph[n] ?: []) {
+				if (comp.contains(m) && !prev.containsKey(m)) { prev[m] = n; queue << m }
+			}
+		}
+		List<String> path = []
+		for (String p = from; p != null; p = prev[p]) path.add(0, p)
+		[from] + path
+	}
+
+	static void dependencyViolations(List<Map> found, String rule, String what, JavaClasses classes, ArchRule archRule) {
+		archRule.allowEmptyShould(true).evaluate(classes).handleViolations({ Collection<Dependency> deps, String message ->
+			deps.each { Dependency d ->
+				found << v("arch:${rule}:${d.originClass.name} -> ${d.targetClass.name}", "${what}: ${d.description}")
+			}
+		} as ViolationHandler, new Dependency[0])
+	}
+
+	static Pattern glob(String g) {
+		Pattern.compile(g.split('\\*', -1).collect { Pattern.quote(it) }.join('.*'))
+	}
+
+	// ---- テストの質の Lint ----
+
+	CompilationUnit parse(String text, String path) {
+		def r = new JavaParser(new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25)).parse(text)
+		if (!r.successful || !r.result.present) {
+			project.logger.warn("mc-toolkit: ${path} を JavaParser で読めないので Lint から外した: ${r.problems ? r.problems[0].message : ''}")
+			return null
+		}
+		r.result.get()
+	}
+
+	static <T> T ancestor(Node n, Class<T> type) {
+		Node p = n.parentNode.orElse(null)
+		while (p != null && !type.isInstance(p)) p = p.parentNode.orElse(null)
+		(T) p
+	}
+
+	static List<String> typeChain(Node n) {
+		List<String> names = []
+		Node p = n
+		while (p != null) {
+			if (p instanceof TypeDeclaration) names.add(0, ((TypeDeclaration) p).nameAsString)
+			p = p.parentNode.orElse(null)
+		}
+		names
+	}
+
+	// テストメソッドの名前。入れ子のクラスの中なら Inner.method
+	static String methodKey(MethodDeclaration m) {
+		(typeChain(m).drop(1) + [m.nameAsString]).join('.')
+	}
+
+	static String locationKey(Node n) {
+		if (n instanceof MethodDeclaration) return methodKey(n)
+		if (n instanceof TypeDeclaration) return typeChain(n).join('.')
+		MethodDeclaration m = ancestor(n, MethodDeclaration)
+		m != null ? methodKey(m) : typeChain(n).join('.')
+	}
+
+	static int line(Node n) { n.begin.map { it.line }.orElse(0) }
+
+	static boolean isTest(MethodDeclaration m) { m.annotations.any { TEST_ANNOTATIONS.contains(it.name.identifier) } }
+
+	static boolean disabled(Node n) { n.annotations.any { DISABLE_ANNOTATIONS.contains(it.name.identifier) } }
+
+	static boolean isAssertion(MethodCallExpr c) { ASSERTION.matcher(c.nameAsString).matches() }
+
+	static String simpleName(Type t) { t instanceof ClassOrInterfaceType ? t.nameAsString : t.asString() }
+
+	static Map<String, MethodDeclaration> testMethods(CompilationUnit cu) {
+		cu.findAll(MethodDeclaration).findAll { isTest(it) }.collectEntries { [(methodKey(it)): it] }
+	}
+
+	static int assertCount(MethodDeclaration m) {
+		m.findAll(MethodCallExpr).count { isAssertion(it) } + m.findAll(AssertStmt).size()
+	}
+
+	// 同じファイルのヘルパーメソッドの中の assert も数える
+	static boolean asserts(MethodDeclaration m, Map<String, List<MethodDeclaration>> byName, Set<MethodDeclaration> visited) {
+		if (!visited.add(m)) return false
+		def testAnn = m.getAnnotationByName('Test').orElse(null)
+		if (testAnn instanceof NormalAnnotationExpr && testAnn.pairs.any { it.nameAsString == 'expected' }) return true
+		if (!m.findAll(AssertStmt).isEmpty()) return true
+		for (MethodCallExpr c : m.findAll(MethodCallExpr)) {
+			if (isAssertion(c)) return true
+			if (!c.scope.present || c.scope.get() instanceof ThisExpr) {
+				for (MethodDeclaration h : byName[c.nameAsString] ?: []) {
+					if (asserts(h, byName, visited)) return true
+				}
+			}
+		}
+		false
+	}
+
+	static String trivialAssert(MethodCallExpr c) {
+		String n = c.nameAsString
+		def a = c.arguments
+		if (a.isEmpty()) return null
+		def first = a[0]
+		if (n == 'assertTrue' && first instanceof BooleanLiteralExpr && first.value) return 'assertTrue(true)'
+		if (n == 'assertFalse' && first instanceof BooleanLiteralExpr && !first.value) return 'assertFalse(false)'
+		if (n == 'assertNull' && first instanceof NullLiteralExpr) return 'assertNull(null)'
+		if (n == 'assertNotNull' && ((first instanceof LiteralExpr && !(first instanceof NullLiteralExpr)) || first instanceof ObjectCreationExpr)) {
+			return "assertNotNull(${first})"
+		}
+		if (['assertEquals', 'assertSame', 'assertArrayEquals', 'assertIterableEquals'].contains(n) && a.size() >= 2 && first.toString() == a[1].toString()) {
+			return "${n} の両辺が同じ ${first}"
+		}
+		if (n == 'assertThat' && a.size() == 1 && first instanceof LiteralExpr) return "定数への assertThat(${first})"
+		null
+	}
+
+	// 変数の宣言された型の単純名
+	static String declaredType(CompilationUnit cu, Node at, String name) {
+		MethodDeclaration m = ancestor(at, MethodDeclaration)
+		List<Node> scopes = m != null ? [m, cu] : [cu]
+		for (Node s : scopes) {
+			if (s instanceof MethodDeclaration) {
+				def p = s.parameters.find { it.nameAsString == name }
+				if (p != null) return simpleName(p.type)
+			}
+			def d = s.findAll(VariableDeclarator).find { it.nameAsString == name }
+			if (d != null) {
+				String t = simpleName(d.type)
+				if (t == 'var' && d.initializer.present && d.initializer.get() instanceof MethodCallExpr) {
+					def init = (MethodCallExpr) d.initializer.get()
+					if (['mock', 'spy'].contains(init.nameAsString) && init.arguments.size() >= 1 && init.arguments[0] instanceof ClassExpr) {
+						return simpleName(((ClassExpr) init.arguments[0]).type)
+					}
+				}
+				return t
+			}
+		}
+		null
+	}
+
+	String resolveType(CompilationUnit cu, String simple) {
+		def single = cu.imports.find { !it.static && !it.asterisk && it.nameAsString.endsWith('.' + simple) }
+		if (single != null) return single.nameAsString
+		List<String> pkgs = [cu.packageDeclaration.map { it.nameAsString }.orElse('')] + cu.imports.findAll { !it.static && it.asterisk }*.nameAsString
+		for (String p : pkgs) {
+			String c = p ? "${p}.${simple}" : simple
+			if (mainClasses().contains(c)) return c
+		}
+		null
+	}
+
+	List<Map> staticLint(CompilationUnit cu, String path) {
+		String b = base()
+		List<Map> out = []
+		def add = { String rule, Node n, String what ->
+			out << v("lint:${rule}:${path}#${locationKey(n)}", "${path}:${line(n)} ${what}")
+		}
+		List<MethodCallExpr> calls = cu.findAll(MethodCallExpr)
+
+		calls.findAll { REFLECTION.contains(it.nameAsString) }.each {
+			add('reflection', it, "リフレクションで非公開のメンバーに触っている(${it.nameAsString})")
+		}
+
+		String top = cu.types.isEmpty() ? '' : cu.types[0].nameAsString
+		def m = top =~ /^(.+?)(Tests|Test|IT)$/
+		String subject = m.matches() ? m.group(1) : null
+		if (subject != null) {
+			calls.findAll { ['mock', 'spy', 'mockStatic'].contains(it.nameAsString) && it.arguments.size() >= 1 }.each { c ->
+				def a = c.arguments[0]
+				String t = a instanceof ClassExpr ? simpleName(a.type) : a instanceof ObjectCreationExpr ? a.type.nameAsString : null
+				if (t == subject) add('mock-subject', c, "テスト対象の ${subject} を ${c.nameAsString} している")
+			}
+			cu.findAll(FieldDeclaration).each { f ->
+				if (f.annotations.any { ['Mock', 'Spy', 'MockBean', 'SpyBean'].contains(it.name.identifier) } && f.variables.any { simpleName(it.type) == subject }) {
+					add('mock-subject', f, "テスト対象の ${subject} をモックしている")
+				}
+			}
+		}
+
+		calls.findAll { it.nameAsString == 'verify' && it.arguments.size() >= 1 && it.arguments[0] instanceof NameExpr }.each { c ->
+			String t = declaredType(cu, c, c.arguments[0].nameAsString)
+			String fqn = t != null ? resolveType(cu, t) : null
+			if (fqn != null && fqn.startsWith(b + '.core.')) add('verify-core', c, "core のクラス ${fqn} の呼び出し回数を verify している")
+		}
+
+		Map<String, List<MethodDeclaration>> byName = cu.findAll(MethodDeclaration).groupBy { it.nameAsString }
+		cu.findAll(MethodDeclaration).findAll { isTest(it) }.each { t ->
+			if (!asserts(t, byName, new HashSet<>())) add('no-assert', t, "テストメソッド ${t.nameAsString} に assert が無い")
+		}
+
+		calls.each { c ->
+			String why = trivialAssert(c)
+			if (why != null) add('trivial-assert', c, "常に通る assert: ${why}")
+		}
+		cu.findAll(AssertStmt).each { s ->
+			if (s.check instanceof BooleanLiteralExpr && s.check.value) add('trivial-assert', s, '常に通る assert: assert true')
+		}
+
+		cu.findAll(CatchClause).each { cc ->
+			boolean rethrows = !cc.body.findAll(ThrowStmt).isEmpty()
+			boolean checks = cc.body.findAll(MethodCallExpr).any { isAssertion(it) } || !cc.body.findAll(AssertStmt).isEmpty()
+			if (!rethrows && !checks) add('swallowed-exception', cc, "例外を握りつぶす catch (${cc.parameter.type})")
+		}
+
+		(cu.findAll(MethodDeclaration) + cu.findAll(ClassOrInterfaceDeclaration)).each { n ->
+			if (disabled(n)) add('disabled', n, "@Disabled か @Ignore で ${n.nameAsString} を止めている")
+		}
+		out
+	}
+
+	static List<String> expectedValues(MethodDeclaration m) {
+		m.findAll(MethodCallExpr).collectMany { c ->
+			String n = c.nameAsString
+			if (EXPECTED_FIRST.contains(n) && c.arguments.size() >= 2) return ["${n}(${c.arguments[0]})".toString()]
+			if (EXPECTED_CHAINED.contains(n) && c.scope.present && c.arguments.size() >= 1) return ["${n}(${c.arguments[0]})".toString()]
+			[]
+		}
+	}
+
+	static BigDecimal number(Expression e) {
+		String s = e.toString().replace('_', '')
+		if (!(s ==~ /-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?[dDfFlL]?/)) return null
+		new BigDecimal(s.replaceAll(/[dDfFlL]$/, ''))
+	}
+
+	static List<BigDecimal> tolerances(MethodDeclaration m) {
+		m.findAll(MethodCallExpr).collectMany { c ->
+			String n = c.nameAsString
+			def a = c.arguments
+			if (DELTA_ASSERTS.contains(n) && a.size() >= 3) {
+				BigDecimal last = null
+				for (int i = 2; i < a.size(); i++) {
+					def x = number(a[i])
+					if (x != null) last = x
+				}
+				return last != null ? [last] : []
+			}
+			if (TOLERANCE_CALLS.contains(n) && a.size() == 1) {
+				def x = number(a[0])
+				return x != null ? [x] : []
+			}
+			[]
+		}
+	}
+
+	static List<String> removed(List<String> before, List<String> after) {
+		List<String> rest = new ArrayList<>(after)
+		before.findAll { !rest.remove(it) }
+	}
+
+	List<Map> diffLint() {
+		List<Map> out = []
+		if (!gitReady()) {
+			project.logger.lifecycle("mc-toolkit: git の基準 ${baseRev()} が無いので、差分の Lint は回さなかった")
+			return out
+		}
+		Set<String> files = changed()
+		List<File> testDirs = testSrcDirs()
+		boolean mainChanged = files.any { it.endsWith('.java') && under(it, mainSrcDirs()) }
+
+		// テストキットを入れるコミット(基準にまだテストキットが無い)では止めない
+		if (baseText(SCRIPT_PATH) != null) {
+			files.findAll { it == SCRIPT_PATH || it == '.mc-toolkit/project.json' || it.startsWith('.mc-toolkit/baseline/') }.each {
+				out << v("diff:testkit-config:${it}", "${it} テストキットの設定か baseline を変えた")
+			}
+		}
+
+		files.findAll { it.endsWith('.java') && under(it, testDirs) }.each { String p ->
+			String before = baseText(p)
+			if (before == null) return
+			CompilationUnit old = parse(before, "${p}(${baseRev()})")
+			if (old == null) return
+			String text = currentText(p)
+			CompilationUnit now = null
+			if (text != null) {
+				now = parse(text, p)
+				if (now == null) return
+			}
+			Map<String, MethodDeclaration> oldTests = testMethods(old)
+			Map<String, MethodDeclaration> newTests = now != null ? testMethods(now) : [:]
+			oldTests.each { String key, MethodDeclaration m0 ->
+				String loc = "${p}#${key}"
+				MethodDeclaration m1 = newTests[key]
+				if (m1 == null) {
+					out << v("diff:test-removed:${loc}", "${p} テストメソッド ${key} を消した")
+					return
+				}
+				int a0 = assertCount(m0), a1 = assertCount(m1)
+				if (a1 < a0) out << v("diff:assert-decreased:${loc}", "${p}:${line(m1)} ${key} の assert が ${a0} から ${a1} に減った")
+				if (!disabled(m0) && disabled(m1)) out << v("diff:disabled-added:${loc}", "${p}:${line(m1)} ${key} に @Disabled か @Ignore を足した")
+				List<BigDecimal> t0 = tolerances(m0), t1 = tolerances(m1)
+				for (int i = 0; i < Math.min(t0.size(), t1.size()); i++) {
+					if (t1[i] > t0[i]) {
+						out << v("diff:tolerance-increased:${loc}", "${p}:${line(m1)} ${key} の許容誤差を ${t0[i]} から ${t1[i]} に大きくした")
+						break
+					}
+				}
+				if (mainChanged) {
+					List<String> gone = removed(expectedValues(m0), expectedValues(m1))
+					if (gone) out << v("diff:impl-and-expected:${loc}", "${p}:${line(m1)} 実装と同時に ${key} の期待値を変えた: ${gone.join(', ')}")
+				}
+			}
+			if (now != null) {
+				Set<String> oldDisabled = old.findAll(ClassOrInterfaceDeclaration).findAll { disabled(it) }.collect { locationKey(it) } as Set
+				now.findAll(ClassOrInterfaceDeclaration).findAll { disabled(it) && !oldDisabled.contains(locationKey(it)) }.each {
+					out << v("diff:disabled-added:${p}#${locationKey(it)}", "${p}:${line(it)} クラス ${it.nameAsString} に @Disabled か @Ignore を足した")
+				}
+			}
+		}
+		out
+	}
+
+	void runLint() {
+		base()
+		List<Map> found = []
+		testFiles().each { String p ->
+			String text = currentText(p)
+			CompilationUnit cu = text != null ? parse(text, p) : null
+			if (cu != null) found.addAll(staticLint(cu, p))
+		}
+		results.lint = uniq(found)
+		results.diff = uniq(diffLint())
+	}
+
+	// ---- PIT ----
+
+	File pitDir(boolean full) { project.layout.buildDirectory.dir(full ? 'mc-toolkit/pit-full' : 'mc-toolkit/pit').get().asFile }
+
+	List<String> pitTargets(boolean full) {
+		if (!pitTargetsMemo.containsKey(full)) {
+			String b = base()
+			String corePath = b.replace('.', '/') + '/core'
+			List<Map> core = mainSrcDirs().collectMany { d ->
+				filesUnder(new File(d, corePath), '.java').collect { [file: it, name: className(d, it, '.java')] }
+			}
+			List<String> targets = []
+			if (full || !gitReady()) {
+				if (!core.isEmpty()) targets << "${b}.core.*".toString()
+			} else {
+				Set<String> files = changed()
+				core.findAll { files.contains(rel(it.file)) }.each { targets << it.name; targets << (it.name + '$*') }
+			}
+			pitTargetsMemo[full] = targets
+		}
+		pitTargetsMemo[full]
+	}
+
+	FileCollection pitClasspath() {
+		base()
+		FileCollection testCp = sourceSets().getByName('test').runtimeClasspath
+		List<String> names = testCp.files*.name
+		if (names.any { it.startsWith('junit-platform-engine') } && !names.any { it.startsWith('junit-platform-launcher') }) {
+			throw new GradleException("mc-toolkit: PIT に junit-platform-launcher が要る。testRuntimeOnly 'org.junit.platform:junit-platform-launcher' を足す")
+		}
+		pitestTool + testCp
+	}
+
+	List<String> pitArgs(boolean full) {
+		List<String> args = [
+			"--reportDir=${pitDir(full)}",
+			"--targetClasses=${pitTargets(full).join(',')}",
+			"--targetTests=${base()}.*",
+			"--sourceDirs=${mainSrcDirs().findAll { it.isDirectory() }.join(',')}",
+			// テストのクラスも同じパッケージにあるので、変異させるのは main(と client)の出力だけにする
+			"--mutableCodePaths=${mainSets().collectMany { it.output.classesDirs.files as List }.findAll { it.isDirectory() }.join(',')}",
+			'--outputFormats=XML',
+			'--timestampedReports=false',
+			'--failWhenNoMutations=false',
+			'--useClasspathJar=true',
+		]*.toString()
+		if (setting('pitExcludedClasses')) args << "--excludedClasses=${setting('pitExcludedClasses').join(',')}".toString()
+		if (setting('pitExcludedMethods')) args << "--excludedMethods=${setting('pitExcludedMethods').join(',')}".toString()
+		args
+	}
+
+	List<Map> survivedMutations(boolean full) {
+		File xml = new File(pitDir(full), 'mutations.xml')
+		if (pitTargets(full).isEmpty() || !xml.isFile()) return []
+		def nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xml).getElementsByTagName('mutation')
+		List<Map> out = []
+		for (int i = 0; i < nodes.length; i++) {
+			def e = nodes.item(i)
+			if (e.getAttribute('detected') == 'true') continue
+			def text = { String tag -> e.getElementsByTagName(tag).item(0)?.textContent ?: '' }
+			String cls = text('mutatedClass'), method = text('mutatedMethod'), desc = text('description')
+			String mutator = text('mutator').tokenize('.').last()
+			out << v("mutation:${cls}#${method}:${mutator}:${desc}",
+				"${text('sourceFile')}:${text('lineNumber')} ${e.getAttribute('status')} ${desc}(${cls}.${method}、${mutator})")
+		}
+		out
+	}
+
+	// ---- baseline と overrides ----
+
+	File baselineDir() { new File(root, '.mc-toolkit/baseline') }
+
+	Map<String, Integer> readBaseline() {
+		Map<String, Integer> counts = [:]
+		filesUnder(baselineDir(), '.txt').each { f ->
+			f.getText('UTF-8').readLines()*.trim().findAll { it && !it.startsWith('#') }.each { counts[it] = (counts[it] ?: 0) + 1 }
+		}
+		counts
+	}
+
+	Map<String, String> readOverrides() {
+		File f = new File(root, '.mc-toolkit/test-overrides.json')
+		if (!f.isFile()) return [:]
+		def json
+		try {
+			json = new JsonSlurper().parse(f, 'UTF-8')
+		} catch (Exception e) {
+			throw new GradleException("mc-toolkit: ${rel(f)} を JSON として読めない: ${e.message}")
+		}
+		Map<String, String> out = [:]
+		(json instanceof Map && json.overrides instanceof List ? json.overrides : []).each { o ->
+			if (!(o instanceof Map) || !(o.id instanceof String)) return
+			if (!(o.reason instanceof String) || !o.reason.trim()) {
+				project.logger.lifecycle("mc-toolkit: test-overrides.json の ${o.id} に理由(reason)が無いので使わなかった")
+				return
+			}
+			out[o.id] = o.reason
+		}
+		out
+	}
+
+	// withPit が false のとき(mcToolkitLint だけを回したとき)は PIT の結果を読まない
+	void report(boolean full, boolean withPit = true) {
+		List<Map> all = []
+		['arch', 'lint', 'diff'].each { c -> results[c]?.each { all << (it + [cat: c]) } }
+		if (withPit) survivedMutations(full).each { all << (it + [cat: 'mutation']) }
+		Map<String, Integer> baseline = readBaseline()
+		Map<String, String> overrides = readOverrides()
+		List<Map> fresh = []
+		int inBaseline = 0, overridden = 0
+		all.each { Map x ->
+			String id = x.id
+			String overrideId = id.startsWith('lint:disabled:') ? 'diff:disabled-added:' + id.substring('lint:disabled:'.length()) : id
+			if ((x.cat in ['diff', 'mutation'] || id.startsWith('lint:disabled:')) && overrides.containsKey(overrideId)) {
+				overridden++
+				return
+			}
+			if (x.cat in ['arch', 'lint', 'mutation'] && (baseline[id] ?: 0) > 0) {
+				baseline[id] = baseline[id] - 1
+				inBaseline++
+				return
+			}
+			fresh << x
+		}
+		String pit = !withPit ? 'Lint だけを回した' : pitTargets(full).isEmpty() ? 'PIT は対象なし' : "PIT の対象 ${pitTargets(full).join(' ')}"
+		String mode = staged() ? '(ステージした変更だけ)' : ''
+		project.logger.lifecycle("mc-toolkit${mode}: 違反 ${all.size()} 件(baseline にある ${inBaseline} 件、overrides で通した ${overridden} 件、新しい ${fresh.size()} 件)。${pit}")
+		fresh.each {
+			project.logger.lifecycle("NG ${it.id}")
+			project.logger.lifecycle("    ${it.message}")
+		}
+		if (!fresh.isEmpty()) throw new GradleException("mc-toolkit: 新しい違反が ${fresh.size()} 件ある(上の NG の行)")
+	}
+
+	void writeBaseline() {
+		File dir = baselineDir()
+		dir.mkdirs()
+		[arch: results.arch, lint: results.lint, mutation: survivedMutations(true)].each { String name, List<Map> list ->
+			List<String> ids = (list ?: [])*.id.sort()
+			new File(dir, "${name}.txt").setText(ids ? ids.join('\n') + '\n' : '', 'UTF-8')
+		}
+		project.logger.lifecycle("mc-toolkit: ${rel(dir)} に今の違反を書いた(arch ${results.arch?.size() ?: 0} 件、lint ${results.lint?.size() ?: 0} 件、mutation ${survivedMutations(true).size()} 件)")
+	}
+}
+
+// PIT は Gradle の中ではなく別の JVM で動かすので、スクリプトのクラスパスには入れない
+def mcToolkitPitest = buildscript.configurations.detachedConfiguration(
+	buildscript.dependencies.create('org.pitest:pitest-command-line:1.30.2'),
+	buildscript.dependencies.create('org.pitest:pitest-junit5-plugin:1.2.3'))
+// 多版(preprocessor)のプロジェクト: ルートに java プラグインが無く、サブプロジェクトが版ごとにある
+boolean mcToolkitMulti = project.rootProject == project && !project.plugins.hasPlugin('java') && !project.subprojects.isEmpty()
+String mcToolkitVersion = mcToolkitMulti ? McToolkit.defaultVersion(project.projectDir) : null
+String mcToolkitCodePath = mcToolkitVersion != null && project.findProject(":${mcToolkitVersion}") != null ? ":${mcToolkitVersion}" : null
+// 単体テストなどのタスクの名前。多版のときは defaultVersion のサブプロジェクトのタスク
+def mcToolkitTask = { String name -> mcToolkitCodePath != null ? "${mcToolkitCodePath}:${name}".toString() : (mcToolkitMulti ? null : name) }
+def mcToolkit = new McToolkit(project, mcToolkitPitest, mcToolkitCodePath)
+def mcToolkitAggregated = false  // Check、CheckFull、Baseline のどれかを回すなら true(結果はそちらでまとめて出す)
+def mcToolkitCc = 'mc-toolkit のタスクは実行時に Project を読む'
+def mcToolkitClientClasses = {
+	if (mcToolkitMulti && mcToolkitCodePath == null) return []
+	mcToolkit.codeProject().tasks.findByName('clientClasses') != null ? [mcToolkitTask('clientClasses')] : []
+}
+def mcToolkitTasks = { String... names -> names.collect { mcToolkitTask(it) }.findAll { it != null } }
+
+tasks.register('mcToolkitConfig') {
+	group = 'mc-toolkit'
+	description = '.mc-toolkit/project.json を読む'
+	notCompatibleWithConfigurationCache(mcToolkitCc)
+	doLast { mcToolkit.base() }
+}
+
+if (!mcToolkitMulti) {
+	tasks.named('test') {
+		mustRunAfter 'mcToolkitConfig'
+	}
+} else if (mcToolkitCodePath != null) {
+	gradle.projectsEvaluated {
+		project(mcToolkitCodePath).tasks.named('test') { mustRunAfter ':mcToolkitConfig' }
+	}
+}
+
+tasks.register('mcToolkitArch') {
+	group = 'mc-toolkit'
+	description = 'ArchUnit でパッケージの依存の向きと循環を調べる'
+	notCompatibleWithConfigurationCache(mcToolkitCc)
+	dependsOn 'mcToolkitConfig', mcToolkitTasks('classes'), mcToolkitClientClasses
+	mustRunAfter mcToolkitTasks('test')
+	doLast { mcToolkit.runArch() }
+}
+
+tasks.register('mcToolkitLint') {
+	group = 'mc-toolkit'
+	description = 'テストのソースと、基準のコミットとの差分を調べる'
+	notCompatibleWithConfigurationCache(mcToolkitCc)
+	dependsOn 'mcToolkitConfig'
+	mustRunAfter mcToolkitTasks('test')
+	doLast {
+		mcToolkit.runLint()
+		// mcToolkitLint だけを回したときは、ここで結果を出して止める
+		if (!mcToolkitAggregated) mcToolkit.report(false, false)
+	}
+}
+
+gradle.taskGraph.whenReady { graph ->
+	mcToolkitAggregated = ['mcToolkitCheck', 'mcToolkitCheckFull', 'mcToolkitBaseline'].any { graph.hasTask(tasks.getByName(it)) }
+}
+
+[mcToolkitPit: false, mcToolkitPitFull: true].each { String taskName, boolean full ->
+	tasks.register(taskName, JavaExec) {
+		group = 'mc-toolkit'
+		description = full ? 'PIT を core 全体に回す' : 'PIT を変更した core のクラスに回す'
+		notCompatibleWithConfigurationCache(mcToolkitCc)
+		dependsOn 'mcToolkitConfig', mcToolkitTasks('testClasses'), mcToolkitClientClasses
+		mustRunAfter mcToolkitTasks('test'), 'mcToolkitArch', 'mcToolkitLint'
+		mainClass.set('org.pitest.mutationtest.commandline.MutationCoverageReport')
+		javaLauncher.set(providers.provider { mcToolkit.codeProject().tasks.named('test', Test).get() }.flatMap { it.javaLauncher })
+		classpath = files({ mcToolkit.pitClasspath() })
+		onlyIf { !mcToolkit.pitTargets(full).isEmpty() }
+		doFirst {
+			mcToolkit.pitDir(full).deleteDir()
+			args(mcToolkit.pitArgs(full))
+		}
+	}
+}
+
+tasks.register('mcToolkitCheck') {
+	group = 'mc-toolkit'
+	description = '単体テスト、ArchUnit、テストの Lint、変更した core のクラスの PIT を回す'
+	notCompatibleWithConfigurationCache(mcToolkitCc)
+	dependsOn 'mcToolkitConfig', mcToolkitTasks('test'), 'mcToolkitArch', 'mcToolkitLint', 'mcToolkitPit'
+	doLast { mcToolkit.report(false) }
+}
+
+tasks.register('mcToolkitCheckFull') {
+	group = 'mc-toolkit'
+	description = 'mcToolkitCheck の PIT を core 全体にしたもの'
+	notCompatibleWithConfigurationCache(mcToolkitCc)
+	dependsOn 'mcToolkitConfig', mcToolkitTasks('test'), 'mcToolkitArch', 'mcToolkitLint', 'mcToolkitPitFull'
+	doLast { mcToolkit.report(true) }
+}
+
+tasks.register('mcToolkitBaseline') {
+	group = 'mc-toolkit'
+	description = '今の違反を .mc-toolkit/baseline/ に書き出す'
+	notCompatibleWithConfigurationCache(mcToolkitCc)
+	dependsOn 'mcToolkitConfig', 'mcToolkitArch', 'mcToolkitLint', 'mcToolkitPitFull'
+	doLast { mcToolkit.writeBaseline() }
+}

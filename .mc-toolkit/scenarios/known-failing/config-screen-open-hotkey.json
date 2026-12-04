@@ -1,0 +1,45 @@
+{
+  "name": "B+C で AsutanTweaks の設定画面が開く",
+  "version": "1.19.4",
+  "setup": {
+    "client": {
+      "mode": "noop",
+      "world": "new"
+    },
+    "server": false
+  },
+  "steps": [
+    {
+      "input": {
+        "action": "press",
+        "key": "B"
+      }
+    },
+    {
+      "input": {
+        "key": "C"
+      }
+    },
+    {
+      "input": {
+        "action": "release",
+        "key": "B"
+      }
+    },
+    {
+      "waitFor": {
+        "ui": {
+          "screen": "TweaksConfigScreen"
+        }
+      },
+      "timeoutMs": 5000
+    },
+    {
+      "expect": {
+        "ui": {
+          "text": "AsutanTweaks"
+        }
+      }
+    }
+  ]
+}

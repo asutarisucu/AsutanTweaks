@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TweaksConfigScreen mock</title>
+<style>
+  body { margin: 0; background: #1e1e1e; }
+  [data-mcaitk-screen] { position: relative; width: 427px; height: 240px; overflow: hidden; background: #101418; color: #e3e8f2; font: 8px/8px monospace; }
+  [data-mcaitk-id] { position: absolute; white-space: pre; }
+  .tab, .sub { color: #9aa4b6; }
+</style>
+</head>
+<body>
+<!--
+  AsutanTweaks config screen, ALL tab, right after opening (default config).
+  Opened with B+C, or Game Menu > Mods > AsutanTweaks > configure button.
+  guiSize 427x240 (1.19.4, gui scale 2). The screen slides in on open: compare after it settles.
+  Each feature panel also shows a hotkey label ("None" by default) at x=331; it is left out
+  because ui_compare pairs by text and the label repeats.
+-->
+<div data-mcaitk-screen>
+  <div data-mcaitk-id="title" style="left:12px;top:20px;width:64px;height:8px">AsutanTweaks</div>
+  <div data-mcaitk-id="tab-all" class="tab" style="left:128px;top:20px;width:14px;height:8px">ALL</div>
+  <div data-mcaitk-id="tab-features" class="tab" style="left:172px;top:20px;width:31px;height:8px">Features</div>
+  <div data-mcaitk-id="tab-options" class="tab" style="left:226px;top:20px;width:28px;height:8px">Options</div>
+  <div data-mcaitk-id="tab-hotkeys" class="tab" style="left:277px;top:20px;width:29px;height:8px">Hotkeys</div>
+  <div data-mcaitk-id="close" style="left:403px;top:20px;width:5px;height:8px">×</div>
+
+  <div data-mcaitk-id="details-title" style="left:22px;top:53px;width:31px;height:8px">Details</div>
+  <div data-mcaitk-id="details-line1" class="sub" style="left:22px;top:69px;width:116px;height:8px">Click a panel to see what it does.</div>
+  <div data-mcaitk-id="details-line2" class="sub" style="left:22px;top:80px;width:119px;height:8px">Panels can be dragged to change</div>
+  <div data-mcaitk-id="details-line3" class="sub" style="left:22px;top:91px;width:39px;height:8px">their order.</div>
+  <div data-mcaitk-id="appearance" style="left:22px;top:219px;width:53px;height:8px">Appearance</div>
+
+  <div data-mcaitk-id="search" class="sub" style="left:192px;top:49px;width:25px;height:8px">Search</div>
+  <div data-mcaitk-id="section-features" style="left:174px;top:75px;width:39px;height:8px">Features</div>
+
+  <div data-mcaitk-id="last-use-cancel" style="left:188px;top:95px;width:58px;height:8px">Last Use Cancel</div>
+  <div data-mcaitk-id="last-use-cancel-desc" class="sub" style="left:188px;top:108px;width:100px;height:8px">Keep the last item of a stack</div>
+  <div data-mcaitk-id="item-restock" style="left:188px;top:137px;width:46px;height:8px">Item Restock</div>
+  <div data-mcaitk-id="item-restock-desc" class="sub" style="left:188px;top:150px;width:119px;height:8px">Refill the item in your hand from...</div>
+  <div data-mcaitk-id="auto-fill-inventory" style="left:188px;top:179px;width:64px;height:8px">Auto Fill Inventory</div>
+  <div data-mcaitk-id="auto-fill-inventory-desc" class="sub" style="left:188px;top:192px;width:119px;height:8px">Top up your stacks from an ope...</div>
+  <div data-mcaitk-id="disable-void-dive" style="left:188px;top:221px;width:62px;height:8px">Disable Void Dive</div>
+</div>
+</body>
+</html>
