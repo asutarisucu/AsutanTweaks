@@ -2,8 +2,9 @@ package org.asutarisucu.core;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.opentest4j.TestAbortedException;
 
-import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -256,37 +257,26 @@ class FfmpegCommandTest {
         return cmd.get(i + 1);
     }
 
-    /** PATH に ffmpeg と ffprobe があり、どちらも -version が 0 で終わるときだけ続ける。 */
+    /**
+     * ffmpeg -version と ffprobe -version を起動し、どちらかが起動できない(IOException)か
+     * 終了コードが 0 でないときは飛ばす(仕様書 U10〜U12 の前提)。
+     * 起動できないときは TestAbortedException を投げ、終了コードは assumeTrue で見る。
+     */
     private static void assumeFfmpegAvailable() throws Exception {
-        assumeTrue(onPath("ffmpeg"), "ffmpeg is not on PATH");
-        assumeTrue(onPath("ffprobe"), "ffprobe is not on PATH");
-        assumeTrue(versionExitCode("ffmpeg") == 0, "ffmpeg -version failed");
-        assumeTrue(versionExitCode("ffprobe") == 0, "ffprobe -version failed");
-    }
-
-    private static boolean onPath(String program) {
-        String path = System.getenv("PATH");
-        if (path == null) {
-            return false;
-        }
-        boolean windows = System.getProperty("os.name", "").toLowerCase().startsWith("windows");
-        String fileName = windows ? program + ".exe" : program;
-        for (String folder : path.split(File.pathSeparator)) {
-            if (folder.isEmpty()) {
-                continue;
-            }
-            if (Files.isRegularFile(Path.of(folder.replace("\"", ""), fileName))) {
-                return true;
-            }
-        }
-        return false;
+        assumeTrue(versionExitCode("ffmpeg") == 0, "ffmpeg -version did not exit with 0");
+        assumeTrue(versionExitCode("ffprobe") == 0, "ffprobe -version did not exit with 0");
     }
 
     private static int versionExitCode(String program) throws Exception {
-        Process p = new ProcessBuilder(program, "-version")
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .start();
+        Process p;
+        try {
+            p = new ProcessBuilder(program, "-version")
+                    .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+        } catch (IOException e) {
+            throw new TestAbortedException(program + " -version could not be started", e);
+        }
         if (!p.waitFor(30, TimeUnit.SECONDS)) {
             p.destroyForcibly();
             return -1;
