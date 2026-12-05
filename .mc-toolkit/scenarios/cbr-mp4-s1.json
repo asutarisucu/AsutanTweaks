@@ -10,10 +10,10 @@
   },
   "steps": [
     { "input": { "key": "Escape" } },
-    { "waitFor": { "ui": { "screen": "GameMenuScreen" } }, "timeoutMs": 5000 },
+    { "waitFor": { "ui": { "screen": "PauseScreen" } }, "timeoutMs": 5000 },
     { "click": { "ui": { "text": "Mods" } } },
     { "waitFor": { "ui": { "screen": "ModsScreen" } }, "timeoutMs": 5000 },
-    { "click": { "ui": { "type": "texturedbuttonwidget", "index": 1 } } },
+    { "click": { "ui": { "type": "imagebutton", "index": 1 } } },
     { "waitFor": { "ui": { "screen": "AsutanTweaks Config" } }, "timeoutMs": 5000 },
     { "wait": 1000 },
 
@@ -31,7 +31,7 @@
     { "click": { "ui": { "text": "×" } } },
     { "waitFor": { "ui": { "screen": "ModsScreen" } }, "timeoutMs": 5000 },
     { "click": { "ui": { "text": "Done" } } },
-    { "waitFor": { "ui": { "screen": "GameMenuScreen" } }, "timeoutMs": 5000 },
+    { "waitFor": { "ui": { "screen": "PauseScreen" } }, "timeoutMs": 5000 },
     { "input": { "key": "Escape" } },
     { "wait": 500 },
 

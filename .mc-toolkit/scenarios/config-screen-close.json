@@ -17,7 +17,7 @@
     {
       "waitFor": {
         "ui": {
-          "screen": "GameMenuScreen"
+          "screen": "PauseScreen"
         }
       },
       "timeoutMs": 5000
@@ -40,7 +40,7 @@
     {
       "click": {
         "ui": {
-          "type": "texturedbuttonwidget",
+          "type": "imagebutton",
           "index": 1
         }
       }
