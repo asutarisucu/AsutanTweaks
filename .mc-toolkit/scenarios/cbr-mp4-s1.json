@@ -1,0 +1,65 @@
+{
+  "name": "Clear Block Render の画面の Format が WebM → MOV → MP4 → WebM と回り、MP4 Background の行が #000000 で出る",
+  "version": "1.19.4",
+  "setup": {
+    "client": {
+      "mode": "noop",
+      "world": "new"
+    },
+    "server": false
+  },
+  "steps": [
+    { "input": { "key": "Escape" } },
+    { "waitFor": { "ui": { "screen": "GameMenuScreen" } }, "timeoutMs": 5000 },
+    { "click": { "ui": { "text": "Mods" } } },
+    { "waitFor": { "ui": { "screen": "ModsScreen" } }, "timeoutMs": 5000 },
+    { "click": { "ui": { "type": "texturedbuttonwidget", "index": 1 } } },
+    { "waitFor": { "ui": { "screen": "AsutanTweaks Config" } }, "timeoutMs": 5000 },
+    { "wait": 1000 },
+
+    { "click": { "ui": { "text": "Hotkeys" } } },
+    { "wait": 500 },
+    { "click": { "ui": { "text": "Search" } } },
+    { "input": { "text": "Clear Block Render Screen" } },
+    { "wait": 1000 },
+    { "waitFor": { "ui": { "text": "Clear Block Render S..." } }, "timeoutMs": 5000 },
+    { "click": { "ui": { "type": "text", "index": 13 } } },
+    { "waitFor": { "ui": { "text": "Press keys" } }, "timeoutMs": 5000 },
+    { "input": { "key": "K" } },
+    { "waitFor": { "ui": { "text": "Hotkey: K" } }, "timeoutMs": 5000 },
+
+    { "click": { "ui": { "text": "×" } } },
+    { "waitFor": { "ui": { "screen": "ModsScreen" } }, "timeoutMs": 5000 },
+    { "click": { "ui": { "text": "Done" } } },
+    { "waitFor": { "ui": { "screen": "GameMenuScreen" } }, "timeoutMs": 5000 },
+    { "input": { "key": "Escape" } },
+    { "wait": 500 },
+
+    { "input": { "action": "press", "key": "K" } },
+    { "wait": 200 },
+    { "input": { "action": "release", "key": "K" } },
+    { "waitFor": { "ui": { "screen": "Clear Block Render" } }, "timeoutMs": 5000 },
+    { "wait": 1000 },
+    { "click": { "ui": { "text": "Rec Option" } } },
+    { "wait": 500 },
+    { "click": { "ui": { "text": "Search" } } },
+    { "input": { "text": "Format" } },
+    { "wait": 1000 },
+
+    { "waitFor": { "ui": { "text": "WebM (VP9)" } }, "timeoutMs": 5000 },
+    { "click": { "ui": { "text": "WebM (VP9)" } } },
+    { "waitFor": { "ui": { "text": "MOV (ProRes 4444)" } }, "timeoutMs": 5000 },
+    { "click": { "ui": { "text": "MOV (ProRes 4444)" } } },
+    { "waitFor": { "ui": { "text": "MP4 (H.264)" } }, "timeoutMs": 5000 },
+    { "click": { "ui": { "text": "MP4 (H.264)" } } },
+    { "waitFor": { "ui": { "text": "WebM (VP9)" } }, "timeoutMs": 5000 },
+
+    { "input": { "key": "Escape" } },
+    { "wait": 500 },
+    { "click": { "ui": { "text": "Search" } } },
+    { "input": { "text": "MP4" } },
+    { "wait": 1000 },
+    { "expect": { "ui": { "text": "MP4 Background" } }, "timeoutMs": 5000 },
+    { "expect": { "ui": { "text": "#000000" } }, "timeoutMs": 5000 }
+  ]
+}
