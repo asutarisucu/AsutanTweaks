@@ -172,6 +172,7 @@ public final class ConfigEntries {
         list.add(option(Configs.Generic.CBR_ENTITIES));
         list.add(option(Configs.Generic.CBR_PLAYERS));
         list.add(option(Configs.Generic.CBR_FORMAT));
+        list.add(option(Configs.Generic.CBR_MP4_BACKGROUND));
         list.add(option(Configs.Generic.CBR_FFMPEG_PATH));
         return ordered(list, Configs.Ui.ORDER_CBR_REC);
     }

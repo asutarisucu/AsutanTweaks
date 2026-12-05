@@ -1,6 +1,7 @@
 package org.asutarisucu.tweak.ClearBlockRender;
 
 import org.asutarisucu.AsutanTweaks;
+import org.asutarisucu.core.FfmpegCommand;
 import org.asutarisucu.lib.config.VideoFormat;
 
 import java.io.BufferedOutputStream;
@@ -11,7 +12,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit;
  * ffmpeg is required rather than optional: the alpha channel is the whole point
  * of this feature, and the only widely available codecs that keep it are VP9 in
  * WebM and ProRes 4444 in MOV — neither is something to hand-roll in Java.
+ * MP4 (H.264) drops alpha; ffmpeg lays the frames over a solid background.
+ * The command line itself comes from {@link FfmpegCommand#build}.
  *
  * Frames are handed to a writer thread rather than written inline. ffmpeg
  * consumes a frame slower than the game produces one, so writing on the render
@@ -84,7 +86,7 @@ public final class FfmpegEncoder implements AutoCloseable {
      * @throws IOException when ffmpeg cannot be launched — the caller should
      *                     surface that to the player rather than record nothing.
      */
-    public static FfmpegEncoder start(Path outputDir, String ffmpegPath, VideoFormat format,
+    public static FfmpegEncoder start(Path outputDir, String ffmpegPath, VideoFormat format, String background,
                                       int width, int height, int fps, double speed) throws IOException {
         Files.createDirectories(outputDir);
         Path out = outputDir.resolve(LocalDateTime.now().format(STAMP) + "." + format.extension);
@@ -92,19 +94,8 @@ public final class FfmpegEncoder implements AutoCloseable {
         // Frames are captured at fps per real second. Declaring the input at
         // fps*speed makes the same frames span less (or more) time, which is the
         // playback rate: 2.0 plays twice as fast, 0.5 is slow motion.
-        double inputRate = Math.max(1.0, fps * speed);
-
-        List<String> cmd = new ArrayList<>();
-        cmd.add(ffmpegPath == null || ffmpegPath.isBlank() ? "ffmpeg" : ffmpegPath);
-        cmd.add("-y");
-        cmd.add("-f");            cmd.add("rawvideo");
-        cmd.add("-pixel_format"); cmd.add("rgba");
-        cmd.add("-video_size");   cmd.add(width + "x" + height);
-        cmd.add("-framerate");    cmd.add(String.format(java.util.Locale.ROOT, "%.4f", inputRate));
-        cmd.add("-i");            cmd.add("-");
-        cmd.add("-vf");           cmd.add("vflip");
-        for (String arg : format.encoderArgs) cmd.add(arg);
-        cmd.add(out.toAbsolutePath().toString());
+        List<String> cmd = FfmpegCommand.build(ffmpegPath, format.id(), width, height,
+                FfmpegCommand.inputRate(fps, speed), background, out.toAbsolutePath().toString());
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);

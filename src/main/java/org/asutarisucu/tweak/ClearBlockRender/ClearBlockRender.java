@@ -249,6 +249,7 @@ public final class ClearBlockRender {
                     FabricLoader.getInstance().getGameDir().resolve("clear_block_render"),
                     Configs.Generic.CBR_FFMPEG_PATH.getValue(),
                     Configs.Generic.CBR_FORMAT.getValue(),
+                    Configs.Generic.CBR_MP4_BACKGROUND.getValue(),
                     frameW, frameH, fps,
                     turntable ? 1.0 : Configs.Generic.CBR_SPEED.getDoubleValue());
         } catch (Exception e) {
@@ -500,6 +501,7 @@ public final class ClearBlockRender {
     //$$                 FabricLoader.getInstance().getGameDir().resolve("clear_block_render"),
     //$$                 Configs.Generic.CBR_FFMPEG_PATH.getValue(),
     //$$                 Configs.Generic.CBR_FORMAT.getValue(),
+    //$$                 Configs.Generic.CBR_MP4_BACKGROUND.getValue(),
     //$$                 frameW, frameH, fps,
     //$$                 turntable ? 1.0 : Configs.Generic.CBR_SPEED.getDoubleValue());
     //$$     } catch (Exception e) {
@@ -850,6 +852,7 @@ public final class ClearBlockRender {
     //$$                 FabricLoader.getInstance().getGameDir().resolve("clear_block_render"),
     //$$                 Configs.Generic.CBR_FFMPEG_PATH.getValue(),
     //$$                 Configs.Generic.CBR_FORMAT.getValue(),
+    //$$                 Configs.Generic.CBR_MP4_BACKGROUND.getValue(),
     //$$                 frameW, frameH, fps,
     //$$                 turntable ? 1.0 : Configs.Generic.CBR_SPEED.getDoubleValue());
     //$$     } catch (Exception e) {

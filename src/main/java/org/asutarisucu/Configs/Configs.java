@@ -128,6 +128,9 @@ public class Configs {
                 new BooleanConfig("cbr_players", false);
         public static final OptionListConfig<VideoFormat> CBR_FORMAT =
                 new OptionListConfig<>("cbr_format", VideoFormat.WEBM_VP9, VideoFormat.class);
+        /** Fill colour for transparent parts of MP4 recordings, as #RRGGBB. Anything else is black. */
+        public static final StringConfig CBR_MP4_BACKGROUND =
+                new StringConfig("cbr_mp4_background", "#000000");
         public static final StringConfig CBR_FFMPEG_PATH =
                 new StringConfig("cbr_ffmpeg_path", "ffmpeg");
 
@@ -242,6 +245,7 @@ public class Configs {
         ConfigManager.INSTANCE.register("options", Generic.CBR_ENTITIES.getName(),      Generic.CBR_ENTITIES);
         ConfigManager.INSTANCE.register("options", Generic.CBR_PLAYERS.getName(),       Generic.CBR_PLAYERS);
         ConfigManager.INSTANCE.register("options", Generic.CBR_FORMAT.getName(),        Generic.CBR_FORMAT);
+        ConfigManager.INSTANCE.register("options", Generic.CBR_MP4_BACKGROUND.getName(), Generic.CBR_MP4_BACKGROUND);
         ConfigManager.INSTANCE.register("options", Generic.CBR_FFMPEG_PATH.getName(),   Generic.CBR_FFMPEG_PATH);
         ConfigManager.INSTANCE.register("options", Generic.TRENCHER_AREA_SOURCE.getName(),     Generic.TRENCHER_AREA_SOURCE);
         ConfigManager.INSTANCE.register("options", Generic.TRENCHER_POS1.getName(),            Generic.TRENCHER_POS1);

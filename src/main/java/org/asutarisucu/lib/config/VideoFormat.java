@@ -1,28 +1,27 @@
 package org.asutarisucu.lib.config;
 
+import java.util.Locale;
+
 /**
- * Output container/codec for Clear Block Render. Both entries keep the alpha
- * channel — most common codecs (h264, h265) do not, so they are not offered.
+ * Output container/codec for Clear Block Render. The ffmpeg arguments for each
+ * entry live in {@link org.asutarisucu.core.FfmpegCommand#build}.
  */
 public enum VideoFormat {
-    /**
-     * VP9 in WebM (yuva420p). Plays in browsers, small files.
-     *
-     * libvpx-vp9 at its default deadline encodes far slower than the game
-     * produces frames, which backs the capture up into the render thread.
-     * {@code realtime} with {@code cpu-used 8} and row threading keeps it ahead
-     * at the cost of some compression.
-     */
-    WEBM_VP9("webm", new String[]{"-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "24",
-            "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1"}),
-    /** ProRes 4444 in MOV (yuva444p10le). Large files, for video editors. */
-    MOV_PRORES("mov", new String[]{"-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"});
+    /** VP9 in WebM (yuva420p). Plays in browsers, small files, keeps alpha. */
+    WEBM_VP9("webm"),
+    /** ProRes 4444 in MOV (yuva444p10le). Large files, for video editors, keeps alpha. */
+    MOV_PRORES("mov"),
+    /** H.264 in MP4 (yuv420p). Plays almost anywhere; transparent parts are filled with a background colour. */
+    MP4_H264("mp4");
 
     public final String extension;
-    public final String[] encoderArgs;
 
-    VideoFormat(String extension, String[] encoderArgs) {
+    VideoFormat(String extension) {
         this.extension = extension;
-        this.encoderArgs = encoderArgs;
+    }
+
+    /** The name passed to {@link org.asutarisucu.core.FfmpegCommand#build}. */
+    public String id() {
+        return name().toLowerCase(Locale.ROOT);
     }
 }

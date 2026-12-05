@@ -10,10 +10,10 @@
 - 通らない理由: config-screen-open-hotkey の手順 1 `{"input":{"action":"press","key":"B"}}` が `agent error (400): unknown action press`。~/.mcaitk/dist/0.1.0 の fabric-agent-mc1.19.4.jar が press/release に対応する前のもの(MOD の問題ではない)
 
 ## Clear Block Render の画面(TweaksConfigScreen の cbr モード)
-- 動かし方: Hotkeys の Clear Block Render Toggle(既定は割り当て無し)
-- 結果: TweaksConfigScreen がタブ Common / Rec で開く
-- シナリオ: なし
-- 通らない理由: 既定のホットキーが無いため、画面を開けなかった。モックも無い
+- 動かし方: Hotkeys の Clear Block Render Screen(既定は割り当て無し)。シナリオでは K を割り当て、press の後 200 ms 待って release で開く
+- 結果: TweaksConfigScreen が title `Clear Block Render` で開く。Rec Option タブの Format は WebM (VP9) → MOV (ProRes 4444) → MP4 (H.264) と回り、その次の行に MP4 Background(既定 #000000)がある。MP4 は透明な部分を MP4 Background の色で塗り、幅と高さを偶数に切り捨てる
+- シナリオ: scenarios/cbr-mp4-s1.json
+- 通らない理由: モックが無い(既存の画面に行が増えただけのため作っていない)
 
 ## Trencher Verify の画面(TweaksConfigScreen の trencher モード)
 - 動かし方: Hotkeys の Trencher Verify Screen(既定は割り当て無し)
@@ -40,7 +40,7 @@
 | Visualise Lazy Entity | lazy チャンクのエンティティをサーバー上の位置に描く |
 | Pick Block Ultimate | 距離の制限なしで中クリックのピックブロック。Pick Block State(既定 LEFT_ALT)を押しながらでブロックの状態もコピー |
 | WorldEdit GUI | WorldEdit の選択範囲を格子で描く(WorldEdit が要る) |
-| Clear Block Render | WorldEdit の選択範囲を透過の動画に書き出す |
+| Clear Block Render | WorldEdit の選択範囲を動画に書き出す(WebM・MOV は透過あり、MP4 は背景色で塗る) |
 | Comparator Signal View | コンパレーターの出力の強さを上面に描く |
 | Desktop Drop | 持ったアイテムをウィンドウの外へ出してデスクトップに落とす |
 
