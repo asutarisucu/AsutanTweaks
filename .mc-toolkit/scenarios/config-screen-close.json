@@ -39,10 +39,15 @@
     },
     {
       "click": {
-        "ui": {
-          "type": "imagebutton",
-          "index": 1
-        }
+        "ui": [
+          {
+            "text": "Configure..."
+          },
+          {
+            "type": "imagebutton",
+            "index": 1
+          }
+        ]
       }
     },
     {

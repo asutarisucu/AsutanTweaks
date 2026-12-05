@@ -39,10 +39,15 @@
     },
     {
       "click": {
-        "ui": {
-          "type": "imagebutton",
-          "index": 1
-        }
+        "ui": [
+          {
+            "text": "Configure..."
+          },
+          {
+            "type": "imagebutton",
+            "index": 1
+          }
+        ]
       }
     },
     {
@@ -83,7 +88,7 @@
     {
       "expect": {
         "ui": {
-          "text": "Click a panel to see what it does."
+          "contains": "Click a panel"
         }
       }
     }

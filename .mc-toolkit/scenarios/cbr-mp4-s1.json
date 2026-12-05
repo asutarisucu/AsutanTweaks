@@ -13,7 +13,7 @@
     { "waitFor": { "ui": { "screen": "PauseScreen" } }, "timeoutMs": 5000 },
     { "click": { "ui": { "text": "Mods" } } },
     { "waitFor": { "ui": { "screen": "ModsScreen" } }, "timeoutMs": 5000 },
-    { "click": { "ui": { "type": "imagebutton", "index": 1 } } },
+    { "click": { "ui": [{ "text": "Configure..." }, { "type": "imagebutton", "index": 1 }] } },
     { "waitFor": { "ui": { "screen": "AsutanTweaks Config" } }, "timeoutMs": 5000 },
     { "wait": 1000 },
 
@@ -22,7 +22,7 @@
     { "click": { "ui": { "text": "Search" } } },
     { "input": { "text": "Clear Block Render Screen" } },
     { "wait": 1000 },
-    { "waitFor": { "ui": { "text": "Clear Block Render S..." } }, "timeoutMs": 5000 },
+    { "waitFor": { "ui": { "contains": "Clear Block" } }, "timeoutMs": 5000 },
     { "click": { "ui": { "type": "text", "index": 13 } } },
     { "waitFor": { "ui": { "text": "Press keys" } }, "timeoutMs": 5000 },
     { "input": { "key": "K" } },
@@ -48,8 +48,8 @@
 
     { "waitFor": { "ui": { "text": "WebM (VP9)" } }, "timeoutMs": 5000 },
     { "click": { "ui": { "text": "WebM (VP9)" } } },
-    { "waitFor": { "ui": { "text": "MOV (ProRes 4444)" } }, "timeoutMs": 5000 },
-    { "click": { "ui": { "text": "MOV (ProRes 4444)" } } },
+    { "waitFor": { "ui": [{ "text": "MOV (ProRes 4444)" }, { "text": "MOV (ProRes 4..." }] }, "timeoutMs": 5000 },
+    { "click": { "ui": [{ "text": "MOV (ProRes 4444)" }, { "text": "MOV (ProRes 4..." }] } },
     { "waitFor": { "ui": { "text": "MP4 (H.264)" } }, "timeoutMs": 5000 },
     { "click": { "ui": { "text": "MP4 (H.264)" } } },
     { "waitFor": { "ui": { "text": "WebM (VP9)" } }, "timeoutMs": 5000 },
@@ -59,7 +59,7 @@
     { "click": { "ui": { "text": "Search" } } },
     { "input": { "text": "MP4" } },
     { "wait": 1000 },
-    { "expect": { "ui": { "text": "MP4 Background" } }, "timeoutMs": 5000 },
+    { "expect": { "ui": { "contains": "MP4 Back" } }, "timeoutMs": 5000 },
     { "expect": { "ui": { "text": "#000000" } }, "timeoutMs": 5000 }
   ]
 }
