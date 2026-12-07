@@ -4,7 +4,8 @@
   "setup": {
     "client": {
       "mode": "noop",
-      "world": "new"
+      "world": "new",
+      "resetConfig": true
     },
     "server": false
   },
@@ -23,7 +24,7 @@
     { "input": { "text": "Clear Block Render Screen" } },
     { "wait": 1000 },
     { "waitFor": { "ui": { "contains": "Clear Block" } }, "timeoutMs": 5000 },
-    { "click": { "ui": { "type": "text", "index": 13 } } },
+    { "click": { "ui": { "text": "None" } } },
     { "waitFor": { "ui": { "text": "Press keys" } }, "timeoutMs": 5000 },
     { "input": { "key": "K" } },
     { "waitFor": { "ui": { "text": "Hotkey: K" } }, "timeoutMs": 5000 },
