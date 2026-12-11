@@ -39,7 +39,8 @@ package org.asutarisucu.lib.render;
 //$$                                         boolean depthTest, Matrix4f viewRot,
 //$$                                         double camX, double camY, double camZ) {
 //$$         if (positions.isEmpty() || collector == null) return;
-//$$         submitFills(positions, color, camX, camY, camZ);
+//$$         submitFills(positions, color, camX, camY, camZ,
+//$$                 depthTest ? RenderTypes.debugFilledBox() : FillsThroughWalls.get());
 //$$     }
 //$$
 //$$     public static void renderBlockOutlines(Set<BlockPos> positions, Color color,
@@ -57,12 +58,13 @@ package org.asutarisucu.lib.render;
 //$$         submitOutlines(positions, color, (float) expand, camX, camY, camZ, LinesThroughWalls.get());
 //$$     }
 //$$
-//$$     /** Draws a faint fill plus the outline of the group's outer boundary. */
+//$$     /** Draws solid fill (depth-tested) + faint through-wall fill + outline. */
 //$$     public static void renderBlockGroup(Set<BlockPos> positions, Color baseColor,
 //$$                                         Matrix4f viewRot,
 //$$                                         double camX, double camY, double camZ) {
 //$$         if (positions.isEmpty() || collector == null) return;
-//$$         submitFills(positions, baseColor.withAlpha(0.04f), camX, camY, camZ);
+//$$         submitFills(positions, baseColor.withAlpha(0.04f), camX, camY, camZ, RenderTypes.debugFilledBox());
+//$$         submitFills(positions, baseColor.withAlpha(0.02f), camX, camY, camZ, FillsThroughWalls.get());
 //$$         submitBoundaryLines(positions, baseColor.withAlpha(0.60f), 0.0025f, camX, camY, camZ);
 //$$     }
 //$$
@@ -88,8 +90,8 @@ package org.asutarisucu.lib.render;
 //$$     // ---------------------------------------------------------------------
 //$$
 //$$     private static void submitFills(Set<BlockPos> positions, Color c,
-//$$                                     double camX, double camY, double camZ) {
-//$$         collector.submitCustomGeometry(poseStack, RenderTypes.debugFilledBox(), (pose, buf) -> {
+//$$                                     double camX, double camY, double camZ, RenderType type) {
+//$$         collector.submitCustomGeometry(poseStack, type, (pose, buf) -> {
 //$$             for (BlockPos pos : positions) {
 //$$                 float x0 = (float)(pos.getX() - camX);
 //$$                 float y0 = (float)(pos.getY() - camY);
@@ -253,7 +255,7 @@ public class WorldRenderer {
         if (positions.isEmpty()) return;
         setupBlend();
         if (!depthTest) disableDepth();
-        drawFills(positions, color, viewRot, camX, camY, camZ);
+        drawFills(positions, color, viewRot, camX, camY, camZ, !depthTest);
         if (!depthTest) enableDepth();
         teardownBlend();
     }
@@ -269,7 +271,6 @@ public class WorldRenderer {
 
     /**
      * Same as renderBlockOutlines, but the lines show through blocks in front of them.
-     * Not done on 1.21.11, where it draws like renderBlockOutlines.
      */
     public static void renderBlockOutlinesThroughWalls(Set<BlockPos> positions, Color color,
                                                        double expand, Matrix4f viewRot,
@@ -294,16 +295,17 @@ public class WorldRenderer {
         setupBlend();
         RenderSystem.enableDepthTest();
         RenderSystem.disableCull();
-        drawFills(positions, solid, viewRot, camX, camY, camZ);
+        drawFills(positions, solid, viewRot, camX, camY, camZ, false);
         disableDepth();
-        drawFills(positions, through, viewRot, camX, camY, camZ);
+        drawFills(positions, through, viewRot, camX, camY, camZ, true);
         enableDepth();
         drawOuterBoundaryLines(positions, outline, 0.0025f, viewRot, camX, camY, camZ);
         RenderSystem.enableCull();
         teardownBlend();
 //#else
-//$$ // MC 12111+: RenderLayer pipelines handle blend/depth; skip through-wall pass
-//$$ drawFills(positions, solid, viewRot, camX, camY, camZ);
+//$$ // MC 12111+: RenderLayer pipelines handle blend/depth
+//$$ drawFills(positions, solid, viewRot, camX, camY, camZ, false);
+//$$ drawFills(positions, through, viewRot, camX, camY, camZ, true);
 //$$ drawOuterBoundaryLines(positions, outline, 0.0025f, viewRot, camX, camY, camZ);
 //#endif
     }
@@ -313,7 +315,7 @@ public class WorldRenderer {
     // -------------------------------------------------------------------------
 
     private static void drawFills(Set<BlockPos> positions, Color c, Matrix4f m,
-                                   double camX, double camY, double camZ) {
+                                   double camX, double camY, double camZ, boolean throughWalls) {
 //#if MC < 12101
         Tessellator tess = Tessellator.getInstance();
         BufferBuilder buf = tess.getBuffer();
@@ -345,7 +347,7 @@ public class WorldRenderer {
 //$$     addBox12111(buf, x, y, z, x + 1f, y + 1f, z + 1f, c.r(), c.g(), c.b(), c.a());
 //$$ }
 //$$ var mesh = buf.endNullable();
-//$$ if (mesh != null) { RenderLayers.debugFilledBox().draw(mesh); mesh.close(); }
+//$$ if (mesh != null) { (throughWalls ? FillsThroughWalls.get() : RenderLayers.debugFilledBox()).draw(mesh); mesh.close(); }
 //#else
 //$$ var buf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
 //$$ for (BlockPos pos : positions) {
@@ -355,7 +357,7 @@ public class WorldRenderer {
 //$$     addBox26(buf, x, y, z, x + 1f, y + 1f, z + 1f, c.r(), c.g(), c.b(), c.a());
 //$$ }
 //$$ var mesh = buf.build();
-//$$ if (mesh != null) { RenderTypes.debugFilledBox().draw(mesh); mesh.close(); }
+//$$ if (mesh != null) { (throughWalls ? FillsThroughWalls.get() : RenderTypes.debugFilledBox()).draw(mesh); mesh.close(); }
 //#endif
     }
 
@@ -392,7 +394,7 @@ public class WorldRenderer {
 //$$     addBoxLines12111(buf, x, y, z, x + 1f + 2*expand, y + 1f + 2*expand, z + 1f + 2*expand, c.r(), c.g(), c.b(), c.a());
 //$$ }
 //$$ var mesh = buf.endNullable();
-//$$ if (mesh != null) { RenderLayers.LINES_TRANSLUCENT.draw(mesh); mesh.close(); }
+//$$ if (mesh != null) { (throughWalls ? LinesThroughWalls.get() : RenderLayers.LINES_TRANSLUCENT).draw(mesh); mesh.close(); }
 //#else
 //$$ var buf = Tesselator.getInstance().begin(VertexFormat.Mode.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
 //$$ for (BlockPos pos : positions) {
@@ -568,21 +570,32 @@ public class WorldRenderer {
 //$$     b.vertex(x0,y0,z1).color(r,g,bl,a); b.vertex(x0,y0,z0).color(r,g,bl,a); b.vertex(x0,y1,z0).color(r,g,bl,a); b.vertex(x0,y1,z1).color(r,g,bl,a);
 //$$     b.vertex(x1,y0,z0).color(r,g,bl,a); b.vertex(x1,y0,z1).color(r,g,bl,a); b.vertex(x1,y1,z1).color(r,g,bl,a); b.vertex(x1,y1,z0).color(r,g,bl,a);
 //$$ }
+//$$ /** LINES expands each segment perpendicular to its normal, so the normal must be the line direction. */
+//$$ private static void line12111(net.minecraft.client.render.VertexConsumer b,
+//$$                               float x0, float y0, float z0, float x1, float y1, float z1,
+//$$                               float r, float g, float bl, float a) {
+//$$     float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+//$$     float len = (float) Math.sqrt(dx*dx + dy*dy + dz*dz);
+//$$     if (len == 0f) return;
+//$$     dx /= len; dy /= len; dz /= len;
+//$$     b.vertex(x0,y0,z0).color(r,g,bl,a).normal(dx,dy,dz).lineWidth(1.5f);
+//$$     b.vertex(x1,y1,z1).color(r,g,bl,a).normal(dx,dy,dz).lineWidth(1.5f);
+//$$ }
 //$$ private static void addBoxLines12111(net.minecraft.client.render.VertexConsumer b,
 //$$                                       float x0, float y0, float z0, float x1, float y1, float z1,
 //$$                                       float r, float g, float bl, float a) {
-//$$     b.vertex(x0,y0,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x1,y0,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x1,y0,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x1,y0,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x1,y0,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x0,y0,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x0,y0,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x0,y0,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x0,y1,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x1,y1,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x1,y1,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x1,y1,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x1,y1,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x0,y1,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x0,y1,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x0,y1,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x0,y0,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x0,y1,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x1,y0,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x1,y1,z0).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x1,y0,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x1,y1,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
-//$$     b.vertex(x0,y0,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f); b.vertex(x0,y1,z1).color(r,g,bl,a).normal(0,1,0).lineWidth(1.5f);
+//$$     line12111(b, x0,y0,z0, x1,y0,z0, r,g,bl,a);
+//$$     line12111(b, x1,y0,z0, x1,y0,z1, r,g,bl,a);
+//$$     line12111(b, x1,y0,z1, x0,y0,z1, r,g,bl,a);
+//$$     line12111(b, x0,y0,z1, x0,y0,z0, r,g,bl,a);
+//$$     line12111(b, x0,y1,z0, x1,y1,z0, r,g,bl,a);
+//$$     line12111(b, x1,y1,z0, x1,y1,z1, r,g,bl,a);
+//$$     line12111(b, x1,y1,z1, x0,y1,z1, r,g,bl,a);
+//$$     line12111(b, x0,y1,z1, x0,y1,z0, r,g,bl,a);
+//$$     line12111(b, x0,y0,z0, x0,y1,z0, r,g,bl,a);
+//$$     line12111(b, x1,y0,z0, x1,y1,z0, r,g,bl,a);
+//$$     line12111(b, x1,y0,z1, x1,y1,z1, r,g,bl,a);
+//$$     line12111(b, x0,y0,z1, x0,y1,z1, r,g,bl,a);
 //$$ }
 //$$ private static void addBoundaryEdges12111(Set<BlockPos> positions, Color c, float expand,
 //$$                                            double camX, double camY, double camZ,
@@ -592,12 +605,12 @@ public class WorldRenderer {
 //$$         double bx=pos.getX()-camX, by=pos.getY()-camY, bz=pos.getZ()-camZ;
 //$$         float x0=(float)(bx-expand), y0=(float)(by-expand), z0=(float)(bz-expand);
 //$$         float x1=(float)(bx+1+expand), y1=(float)(by+1+expand), z1=(float)(bz+1+expand);
-//$$         if (!positions.contains(pos.up()))    { if (!positions.contains(pos.north())) { buf.vertex(x0,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.south())) { buf.vertex(x0,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.west())) { buf.vertex(x0,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.east())) { buf.vertex(x1,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } }
-//$$         if (!positions.contains(pos.down()))  { if (!positions.contains(pos.north())) { buf.vertex(x0,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.south())) { buf.vertex(x0,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.west())) { buf.vertex(x0,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.east())) { buf.vertex(x1,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } }
-//$$         if (!positions.contains(pos.north())) { if (!positions.contains(pos.down())) { buf.vertex(x0,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.up())) { buf.vertex(x0,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.west())) { buf.vertex(x0,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.east())) { buf.vertex(x1,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } }
-//$$         if (!positions.contains(pos.south())) { if (!positions.contains(pos.down())) { buf.vertex(x0,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.up())) { buf.vertex(x0,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.west())) { buf.vertex(x0,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.east())) { buf.vertex(x1,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } }
-//$$         if (!positions.contains(pos.west()))  { if (!positions.contains(pos.down())) { buf.vertex(x0,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.up())) { buf.vertex(x0,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.north())) { buf.vertex(x0,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.south())) { buf.vertex(x0,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x0,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } }
-//$$         if (!positions.contains(pos.east()))  { if (!positions.contains(pos.down())) { buf.vertex(x1,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.up())) { buf.vertex(x1,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.north())) { buf.vertex(x1,y0,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z0).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } if (!positions.contains(pos.south())) { buf.vertex(x1,y0,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); buf.vertex(x1,y1,z1).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f); } }
+//$$         if (!positions.contains(pos.up()))    { if (!positions.contains(pos.north())) { line12111(buf, x0,y1,z0, x1,y1,z0, r,g,b,a); } if (!positions.contains(pos.south())) { line12111(buf, x0,y1,z1, x1,y1,z1, r,g,b,a); } if (!positions.contains(pos.west())) { line12111(buf, x0,y1,z0, x0,y1,z1, r,g,b,a); } if (!positions.contains(pos.east())) { line12111(buf, x1,y1,z0, x1,y1,z1, r,g,b,a); } }
+//$$         if (!positions.contains(pos.down()))  { if (!positions.contains(pos.north())) { line12111(buf, x0,y0,z0, x1,y0,z0, r,g,b,a); } if (!positions.contains(pos.south())) { line12111(buf, x0,y0,z1, x1,y0,z1, r,g,b,a); } if (!positions.contains(pos.west())) { line12111(buf, x0,y0,z0, x0,y0,z1, r,g,b,a); } if (!positions.contains(pos.east())) { line12111(buf, x1,y0,z0, x1,y0,z1, r,g,b,a); } }
+//$$         if (!positions.contains(pos.north())) { if (!positions.contains(pos.down())) { line12111(buf, x0,y0,z0, x1,y0,z0, r,g,b,a); } if (!positions.contains(pos.up())) { line12111(buf, x0,y1,z0, x1,y1,z0, r,g,b,a); } if (!positions.contains(pos.west())) { line12111(buf, x0,y0,z0, x0,y1,z0, r,g,b,a); } if (!positions.contains(pos.east())) { line12111(buf, x1,y0,z0, x1,y1,z0, r,g,b,a); } }
+//$$         if (!positions.contains(pos.south())) { if (!positions.contains(pos.down())) { line12111(buf, x0,y0,z1, x1,y0,z1, r,g,b,a); } if (!positions.contains(pos.up())) { line12111(buf, x0,y1,z1, x1,y1,z1, r,g,b,a); } if (!positions.contains(pos.west())) { line12111(buf, x0,y0,z1, x0,y1,z1, r,g,b,a); } if (!positions.contains(pos.east())) { line12111(buf, x1,y0,z1, x1,y1,z1, r,g,b,a); } }
+//$$         if (!positions.contains(pos.west()))  { if (!positions.contains(pos.down())) { line12111(buf, x0,y0,z0, x0,y0,z1, r,g,b,a); } if (!positions.contains(pos.up())) { line12111(buf, x0,y1,z0, x0,y1,z1, r,g,b,a); } if (!positions.contains(pos.north())) { line12111(buf, x0,y0,z0, x0,y1,z0, r,g,b,a); } if (!positions.contains(pos.south())) { line12111(buf, x0,y0,z1, x0,y1,z1, r,g,b,a); } }
+//$$         if (!positions.contains(pos.east()))  { if (!positions.contains(pos.down())) { line12111(buf, x1,y0,z0, x1,y0,z1, r,g,b,a); } if (!positions.contains(pos.up())) { line12111(buf, x1,y1,z0, x1,y1,z1, r,g,b,a); } if (!positions.contains(pos.north())) { line12111(buf, x1,y0,z0, x1,y1,z0, r,g,b,a); } if (!positions.contains(pos.south())) { line12111(buf, x1,y0,z1, x1,y1,z1, r,g,b,a); } }
 //$$     }
 //$$ }
 //#else
@@ -706,8 +719,8 @@ public class WorldRenderer {
 //$$ var buf = Tessellator.getInstance().begin(VertexFormat.DrawMode.LINES, VertexFormats.POSITION_COLOR_NORMAL_LINE_WIDTH);
 //$$ for (int i = 0; i < segCount; i++) {
 //$$     int o = i * 6;
-//$$     buf.vertex((float)(segs[o]   - camX), (float)(segs[o+1] - camY), (float)(segs[o+2] - camZ)).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f);
-//$$     buf.vertex((float)(segs[o+3] - camX), (float)(segs[o+4] - camY), (float)(segs[o+5] - camZ)).color(r,g,b,a).normal(0,1,0).lineWidth(1.5f);
+//$$     line12111(buf, (float)(segs[o]   - camX), (float)(segs[o+1] - camY), (float)(segs[o+2] - camZ),
+//$$                    (float)(segs[o+3] - camX), (float)(segs[o+4] - camY), (float)(segs[o+5] - camZ), r,g,b,a);
 //$$ }
 //$$ var mesh = buf.endNullable();
 //$$ if (mesh != null) { RenderLayers.LINES_TRANSLUCENT.draw(mesh); mesh.close(); }
