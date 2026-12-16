@@ -178,7 +178,7 @@ public final class TrencherVerifier {
     /** Side of the cubes blocks are grouped by for waypoints; blocks in touching cubes share one. */
     private static final int WAYPOINT_CELL = 8;
 
-    /** Highlighted positions looked at again per tick to drop blocks that were removed. */
+    /** Found positions looked at again per tick to drop blocks that were removed. */
     private static final int SWEEP_PER_TICK = 4096;
 
     /** One block type found inside the area. */
@@ -317,8 +317,13 @@ public final class TrencherVerifier {
     private static final Set<BlockPos> highlightedAbove = new HashSet<>();
     private static boolean stackSelected = true;
     private static final Set<BlockPos> highlightedStacks = new HashSet<>();
-    /** Snapshot of the highlighted positions that {@link #sweep} walks through. */
-    private static final List<BlockPos> sweepList = new ArrayList<>();
+    /**
+     * Snapshot of every found position that {@link #sweep} walks through, cards
+     * turned off included, so their waypoints follow removed blocks too, and the
+     * list each position came from.
+     */
+    private static final LongArrayList sweepList = new LongArrayList();
+    private static final List<LongArrayList> sweepFrom = new ArrayList<>();
     private static int sweepIndex;
 
     private TrencherVerifier() {}
@@ -414,7 +419,7 @@ public final class TrencherVerifier {
 //$$     double scale = Minecraft.getInstance().level.dimensionType().coordinateScale();
 //#endif
         // With no blocks left the card is still passed on, so its old waypoints are taken off.
-        return XaeroWaypoints.add(groups(positions), name, scale);
+        return XaeroWaypoints.add(groups(positions), positions, name, scale);
     }
 
     /**
@@ -454,7 +459,8 @@ public final class TrencherVerifier {
                 }
             }
             int[] s = spot(group);
-            out.add(new XaeroWaypoints.Group(s[0], s[1], s[2], group.size(), groupCells, near));
+            Set<Long> blocks = new HashSet<>(group);
+            out.add(new XaeroWaypoints.Group(s[0], s[1], s[2], blocks, groupCells, near));
         }
         return out;
     }
@@ -728,9 +734,9 @@ public final class TrencherVerifier {
     }
 
     /**
-     * Looks at a slice of the highlighted positions and drops the ones whose block
-     * is no longer what was found there, so a removed block loses its fill.
-     * Positions in unloaded chunks are left as they are.
+     * Looks at a slice of the found positions and drops the ones whose block is
+     * no longer what was found there, so a removed block loses its fill and its
+     * place on a waypoint. Positions in unloaded chunks are left as they are.
      */
 //#if MC < 260100
     private static void sweep(Result r, ClientWorld world) {
@@ -739,37 +745,53 @@ public final class TrencherVerifier {
 //#endif
         if (sweepIndex >= sweepList.size()) {
             sweepList.clear();
-            sweepList.addAll(highlighted.keySet());
-            sweepList.addAll(highlightedLava);
-            sweepList.addAll(highlightedAbove);
-            sweepList.addAll(highlightedStacks);
+            sweepFrom.clear();
+            for (Entry e : r.entries) addSweep(e.positions);
+            addSweep(r.lava);
+            addSweep(r.above);
+            addSweep(r.stacks);
             sweepIndex = 0;
         }
         int end = Math.min(sweepList.size(), sweepIndex + SWEEP_PER_TICK);
         for (; sweepIndex < end; sweepIndex++) {
-            BlockPos pos = sweepList.get(sweepIndex);
+            long packed = sweepList.getLong(sweepIndex);
+            LongArrayList from = sweepFrom.get(sweepIndex);
+            BlockPos pos = unpack(packed);
 //#if MC < 260100
             if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
 //#else
 //$$         if (!world.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
 //#endif
             BlockState state = world.getBlockState(pos);
-            Entry e = highlighted.get(pos);
-            if (e != null && r.byState.get(state) != e) {
-                highlighted.remove(pos);
-                e.positions.rem(pos.asLong());
-            }
+            boolean gone;
+            if (from == r.lava) {
 //#if MC < 260100
-            if (highlightedLava.contains(pos) && !state.getFluidState().isIn(FluidTags.LAVA)) {
+                gone = !state.getFluidState().isIn(FluidTags.LAVA);
 //#else
-//$$         if (highlightedLava.contains(pos) && !state.getFluidState().is(FluidTags.LAVA)) {
+//$$             gone = !state.getFluidState().is(FluidTags.LAVA);
 //#endif
-                highlightedLava.remove(pos);
-                r.lava.rem(pos.asLong());
+                if (gone) highlightedLava.remove(pos);
+            } else if (from == r.above) {
+                gone = state.isAir() || leftOutAbove(state);
+                if (gone) highlightedAbove.remove(pos);
+            } else if (from == r.stacks) {
+                gone = !falls(state.getBlock());
+                if (gone) highlightedStacks.remove(pos);
+            } else {
+                Entry e = r.byState.get(state);
+                gone = e == null || e.positions != from;
+                if (gone) highlighted.remove(pos);
             }
-            if ((state.isAir() || leftOutAbove(state)) && highlightedAbove.remove(pos)) r.above.rem(pos.asLong());
-            if (!falls(state.getBlock()) && highlightedStacks.remove(pos)) r.stacks.rem(pos.asLong());
+            if (gone) {
+                from.rem(packed);
+                XaeroWaypoints.blockGone(from, packed);
+            }
         }
+    }
+
+    private static void addSweep(LongArrayList positions) {
+        sweepList.addAll(positions);
+        for (int i = 0; i < positions.size(); i++) sweepFrom.add(positions);
     }
 
     /**
@@ -818,6 +840,7 @@ public final class TrencherVerifier {
         highlightedAbove.clear();
         highlightedStacks.clear();
         sweepList.clear();
+        sweepFrom.clear();
         sweepIndex = 0;
         Result r = result;
         if (r == null) return;

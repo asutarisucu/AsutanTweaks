@@ -29,7 +29,8 @@ import java.util.Set;
  * A group of blocks next to a waypoint made here earlier does not get one of
  * its own: the card is added to that waypoint's name with Waypoint.setName.
  * Adding a card again counts it anew, and a waypoint left with no blocks is
- * taken out with WaypointSet.remove.
+ * taken out with WaypointSet.remove. A block removed from the world is taken
+ * off its waypoint the same way, through {@link #blockGone}.
  *
  * Xaero's Minimap has no public source repository. The calls were read with
  * javap from the Modrinth jars xaerominimap-fabric-1.21.1-26.6.0.jar and
@@ -51,21 +52,23 @@ import java.util.Set;
 final class XaeroWaypoints {
 
     /**
-     * Blocks that share one waypoint, with the cubes they lie in and those cubes
-     * plus the cubes around them, as packed cube coordinates.
+     * Blocks that share one waypoint as packed positions, with the cubes they lie
+     * in and those cubes plus the cubes around them, as packed cube coordinates.
      */
-    record Group(int x, int y, int z, int count, Set<Long> cells, Set<Long> near) {}
+    record Group(int x, int y, int z, Set<Long> blocks, Set<Long> cells, Set<Long> near) {}
 
     /**
      * A waypoint made here: the waypoint set it is in, the name last given to it,
-     * and for each card on it the block count, the cubes its blocks lie in and
-     * those cubes with the ones around them.
+     * and for each card on it the block count, the list of found positions the
+     * card came from, its blocks, the cubes they lie in and those cubes with the
+     * ones around them.
      */
     private static final class Made {
         final Object waypoint, set;
         String name = "";
         final Map<String, Integer> cards = new LinkedHashMap<>();
-        final Map<String, Set<Long>> cells = new HashMap<>(), near = new HashMap<>();
+        final Map<String, Object> sources = new HashMap<>();
+        final Map<String, Set<Long>> blocks = new HashMap<>(), cells = new HashMap<>(), near = new HashMap<>();
 
         Made(Object waypoint, Object set) {
             this.waypoint = waypoint;
@@ -86,26 +89,36 @@ final class XaeroWaypoints {
             return best;
         }
 
-        void put(String card, Group g) {
+        void put(String card, Object source, Group g) {
+            sources.put(card, source);
+            Set<Long> b = blocks.computeIfAbsent(card, k -> new HashSet<>());
+            b.addAll(g.blocks());
             cells.computeIfAbsent(card, k -> new HashSet<>()).addAll(g.cells());
             near.computeIfAbsent(card, k -> new HashSet<>()).addAll(g.near());
-            cards.merge(card, g.count(), Integer::sum);
+            cards.put(card, b.size());
         }
 
         /** Sets the card's count to 0, keeping its place in the name, and forgets its cubes. */
         void reset(String card) {
             cards.put(card, 0);
+            sources.remove(card);
+            blocks.remove(card);
             cells.remove(card);
             near.remove(card);
         }
     }
 
     private static final List<Made> made = new ArrayList<>();
+    /** WaypointSet.remove and Waypoint.setName, kept from the last {@link #add} for {@link #blockGone}. */
+    private static Method removeMethod, setNameMethod;
 
     private XaeroWaypoints() {}
 
-    /** @param dimScale coordinate scale of the player's dimension */
-    static TrencherVerifier.WaypointResult add(List<Group> groups, String name, double dimScale) {
+    /**
+     * @param source   the list of found positions the groups came from, matched in {@link #blockGone}
+     * @param dimScale coordinate scale of the player's dimension
+     */
+    static TrencherVerifier.WaypointResult add(List<Group> groups, Object source, String name, double dimScale) {
         Class<?> modules;
         try {
             modules = Class.forName("xaero.hud.minimap.BuiltInHudModules");
@@ -139,6 +152,8 @@ final class XaeroWaypoints {
             Method remove = setClass.getMethod("remove", waypointClass);
             Method getWaypoints = setClass.getMethod("getWaypoints");
             Method setName = waypointClass.getMethod("setName", String.class);
+            removeMethod = remove;
+            setNameMethod = setName;
             Constructor<?> waypoint = waypointClass.getConstructor(int.class, int.class, int.class, String.class,
                     String.class, colorClass, purposeClass, boolean.class, boolean.class);
 
@@ -180,7 +195,7 @@ final class XaeroWaypoints {
                 else picks.put(g, pick);
             }
             for (Made m : hadCard) m.reset(name);
-            for (Map.Entry<Group, Made> e : picks.entrySet()) e.getValue().put(name, e.getKey());
+            for (Map.Entry<Group, Made> e : picks.entrySet()) e.getValue().put(name, source, e.getKey());
             for (Made m : hadCard) {
                 if (m.cards.get(name) == 0) m.cards.remove(name);
             }
@@ -210,7 +225,7 @@ final class XaeroWaypoints {
                 for (Group g : fresh) {
                     Made m = new Made(waypoint.newInstance((int) Math.floor(g.x() * scale), g.y(),
                             (int) Math.floor(g.z() * scale), "", initials, color, normal, true, true), set);
-                    m.put(name, g);
+                    m.put(name, source, g);
                     m.name = nameOf(m.cards);
                     setName.invoke(m.waypoint, m.name);
                     add.invoke(set, m.waypoint);
@@ -221,6 +236,49 @@ final class XaeroWaypoints {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             AsutanTweaks.LOGGER.warn("Could not add Xaero's Minimap waypoints", e);
             return TrencherVerifier.WAYPOINTS_UNAVAILABLE;
+        }
+    }
+
+    /**
+     * Takes a block that is no longer in the world off the cards that came from
+     * {@code source}. A card left with no blocks is dropped from the name, and a
+     * waypoint left with no cards is taken out.
+     */
+    static void blockGone(Object source, long pos) {
+        if (made.isEmpty() || removeMethod == null) return;
+        try {
+            for (int i = made.size() - 1; i >= 0; i--) {
+                Made m = made.get(i);
+                boolean changed = false;
+                for (Map.Entry<String, Object> e : new ArrayList<>(m.sources.entrySet())) {
+                    String card = e.getKey();
+                    if (e.getValue() != source || !m.blocks.get(card).remove(pos)) continue;
+                    changed = true;
+                    int left = m.blocks.get(card).size();
+                    if (left == 0) {
+                        m.cards.remove(card);
+                        m.sources.remove(card);
+                        m.blocks.remove(card);
+                        m.cells.remove(card);
+                        m.near.remove(card);
+                    } else {
+                        m.cards.put(card, left);
+                    }
+                }
+                if (!changed) continue;
+                if (m.cards.isEmpty()) {
+                    removeMethod.invoke(m.set, m.waypoint);
+                    made.remove(i);
+                    continue;
+                }
+                String newName = nameOf(m.cards);
+                if (!newName.equals(m.name)) {
+                    setNameMethod.invoke(m.waypoint, newName);
+                    m.name = newName;
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            AsutanTweaks.LOGGER.warn("Could not update Xaero's Minimap waypoints", e);
         }
     }
 
