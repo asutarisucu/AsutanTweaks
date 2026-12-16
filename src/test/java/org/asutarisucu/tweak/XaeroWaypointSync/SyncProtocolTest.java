@@ -203,4 +203,55 @@ class SyncProtocolTest {
         assertNull(SyncProtocol.parseAddArgs(new String[] {"xaero_waypoint_add", "n", "A", "1", "2", "3", "0", "false", "12345"}));
         assertNull(SyncProtocol.parseAddArgs(new String[] {"xaero_waypoint_add", "n".repeat(33), "A", "1", "2", "3", "0", "false", "0"}));
     }
+
+    // ── Trencher Verify waypoint area ────────────────────────────
+
+    @Test
+    void blockListLinesAreRecognised() {
+        assertTrue(SyncProtocol.isBlockListMessage("asutan_carpet:xaero_waypoint blocks 1 " + b64("5 minecraft:obsidian")));
+        assertTrue(SyncProtocol.isBlockListMessage("asutan_carpet:xaero_waypoint blocksEnd"));
+        assertFalse(SyncProtocol.isBlockListMessage("asutan_carpet:xaero_waypoint add 1 " + b64(SHARE)));
+        assertFalse(SyncProtocol.isBlockListMessage("asutan_carpet:xaero_waypoint blocksEnd 2"));
+        assertEquals("xaeroWaypoint blockList", SyncProtocol.BLOCK_LIST_COMMAND);
+    }
+
+    @Test
+    void splitLinesAreJoined() {
+        SyncProtocol.BlockList list = new SyncProtocol.BlockList();
+        assertTrue(list.add("asutan_carpet:xaero_waypoint blocks 3 " + b64("-7 #lava\n8 minecraft:obsidian\n")));
+        assertTrue(list.add("asutan_carpet:xaero_waypoint blocks 3 " + b64("9 minecraft:obsidian\n")));
+        assertFalse(list.done());
+        assertTrue(list.add("asutan_carpet:xaero_waypoint blocks 4 " + b64("274877906944 minecraft:crying_obsidian\n")));
+        assertTrue(list.add("asutan_carpet:xaero_waypoint blocksEnd"));
+        assertTrue(list.done());
+        assertEquals(java.util.List.of(
+                new SyncProtocol.BlockEntry(-7L, "#lava"),
+                new SyncProtocol.BlockEntry(8L, "minecraft:obsidian"),
+                new SyncProtocol.BlockEntry(9L, "minecraft:obsidian"),
+                new SyncProtocol.BlockEntry(274877906944L, "minecraft:crying_obsidian")), list.entries());
+    }
+
+    @Test
+    void emptyListEndsWithNoBlocks() {
+        SyncProtocol.BlockList list = new SyncProtocol.BlockList();
+        assertTrue(list.add("asutan_carpet:xaero_waypoint blocksEnd"));
+        assertTrue(list.done());
+        assertTrue(list.entries().isEmpty());
+    }
+
+    @Test
+    void malformedBlockLinesAreLeftOut() {
+        SyncProtocol.BlockList list = new SyncProtocol.BlockList();
+        assertFalse(list.add("asutan_carpet:xaero_waypoint blocks 1"));
+        assertFalse(list.add("asutan_carpet:xaero_waypoint blocks 1 !!!notbase64"));
+        assertFalse(list.add("asutan_carpet:xaero_waypoint blocks  " + b64("1 minecraft:stone")));
+        assertFalse(list.add("asutan_carpet:xaero_waypoint blocks 1 " + b64("x minecraft:stone")));
+        // One bad entry drops its whole line, the good one before it included.
+        assertFalse(list.add("asutan_carpet:xaero_waypoint blocks 1 " + b64("2 minecraft:stone\n3")));
+        assertFalse(list.add("asutan_carpet:xaero_waypoint add 1 " + b64(SHARE)));
+        assertTrue(list.add("asutan_carpet:xaero_waypoint blocks 1 " + b64("4 minecraft:dirt")));
+        assertFalse(list.done());
+        assertTrue(list.add("asutan_carpet:xaero_waypoint blocksEnd"));
+        assertEquals(java.util.List.of(new SyncProtocol.BlockEntry(4L, "minecraft:dirt")), list.entries());
+    }
 }

@@ -42,6 +42,8 @@ public final class XaeroWaypointSync {
     /** The connection the state above belongs to. */
     private static Object connection;
     private static int checkCountdown;
+    /** The answer to blockList being collected, or null when none was asked for. */
+    private static SyncProtocol.BlockList blockList;
 
     private XaeroWaypointSync() {}
 
@@ -54,6 +56,12 @@ public final class XaeroWaypointSync {
     /** @return whether the message belongs to the sync, which keeps it out of chat even while the feature is off */
     private static boolean onMessage(String text) {
         if (!SyncProtocol.isSyncMessage(text)) return false;
+        if (SyncProtocol.isBlockListMessage(text)) {
+            if (blockList != null && !blockList.add(text)) {
+                AsutanTweaks.LOGGER.info("[XaeroWaypointSync] Ignoring a malformed message: {}", text);
+            }
+            return true;
+        }
         if (!Feature.XAERO_WAYPOINT_SYNC.isEnabled() || XaeroSharedWaypoints.isUnavailable()) return true;
         SyncProtocol.Message message = SyncProtocol.parse(text);
         if (message == null) {
@@ -191,8 +199,32 @@ public final class XaeroWaypointSync {
         return groupCount;
     }
 
+    // ── Trencher Verify waypoint area ────────────────────────────
+
+    /**
+     * Asks the server for the blocks of the waypoints shared in the player's dimension.
+     * Works while the feature is off too.
+     *
+     * @return false when the server has no {@code xaeroWaypoint blockList}; nothing is sent then
+     */
+    public static boolean requestBlockList() {
+        if (!hasServerCommand(SyncProtocol.BLOCK_LIST_SUBCOMMAND)) return false;
+        blockList = new SyncProtocol.BlockList();
+        sendCommand(SyncProtocol.BLOCK_LIST_COMMAND);
+        return true;
+    }
+
+    /** The blocks from {@link #requestBlockList} once all have come, else null. */
+    public static List<SyncProtocol.BlockEntry> takeBlockList() {
+        if (blockList == null || !blockList.done()) return null;
+        List<SyncProtocol.BlockEntry> entries = blockList.entries();
+        blockList = null;
+        return entries;
+    }
+
     private static void reset() {
         pending.clear();
+        blockList = null;
         bindings.clear();
         syncSent = false;
         checkCountdown = 0;

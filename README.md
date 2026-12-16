@@ -126,4 +126,5 @@ This means you can always transport the optimal amount of items.
 >Deleting one of these waypoints in Xaero's Minimap deletes it on the server, and from everyone else's map.<br>
 >When the server also has the `xaeroWaypointSyncBlocks` rule, `Add as Waypoints` in Trencher Verify sends each group of blocks to the server instead of adding temporary waypoints on your map.<br>
 >Everyone gets the same waypoint, named like `Obsidian (3)`, and the server removes it once all its blocks are gone. Verifying the same area again, by you or someone else, does not add another.<br>
+>With `Area Source` set to `Waypoint`, Trencher Verify checks and highlights only the blocks of the waypoints shared on the server.<br>
 >Nothing is sent to a server without the rule.

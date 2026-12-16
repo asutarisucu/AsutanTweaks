@@ -1334,7 +1334,7 @@ public class TweaksConfigScreen extends Screen {
         resultRect = new int[] { x0, y0, x1, y1 };
         if (r == null) {
             resultMaxScroll = 0;
-            String msg = Lang.get("ui.trencher.no_result");
+            String msg = Lang.get(TrencherVerifier.waitingForServer() ? "ui.trencher.waiting_server" : "ui.trencher.no_result");
             g.text(msg, (x0 + x1 - g.width(msg)) / 2, (y0 + y1) / 2 - 4, Widgets.TEXT_FAINT, false, false);
             return;
         }
@@ -1516,6 +1516,8 @@ public class TweaksConfigScreen extends Screen {
             case NO_LITEMATICA -> showToast(Lang.get("ui.trencher.no_litematica"), true);
             case NO_SELECTION -> showToast(Lang.get("ui.trencher.no_selection"), true);
             case BAD_COORDS -> showToast(Lang.get("ui.trencher.bad_coords"), true);
+            case REQUESTED -> showToast(Lang.get("ui.trencher.requested"), false);
+            case NO_SERVER_SUPPORT -> showToast(Lang.get("ui.trencher.no_server_support"), true);
         }
     }
 

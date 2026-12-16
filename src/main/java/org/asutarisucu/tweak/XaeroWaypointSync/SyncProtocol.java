@@ -4,7 +4,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -283,5 +285,71 @@ public final class SyncProtocol {
         boolean rotation = args[7].equals("true");
         String destination = args.length > 9 ? args[9] : null;
         return new SharedWaypoint(name, initials, x, y, z, yIncluded, color, rotation, yaw, destination);
+    }
+
+    // ── Trencher Verify waypoint area ────────────────────────────
+
+    /** AsutanCarpet's {@code xaeroWaypoint blockList}, there while xaeroWaypointSyncBlocks is on. */
+    public static final String BLOCK_LIST_SUBCOMMAND = "blockList";
+    public static final String BLOCK_LIST_COMMAND = COMMAND + " " + BLOCK_LIST_SUBCOMMAND;
+    static final String BLOCKS_MESSAGE = MESSAGE_PREFIX + "blocks ";
+    static final String BLOCKS_END_MESSAGE = MESSAGE_PREFIX + "blocksEnd";
+
+    /** Whether the message is one of the lines blockList is answered with. */
+    public static boolean isBlockListMessage(String message) {
+        return message.startsWith(BLOCKS_MESSAGE) || message.equals(BLOCKS_END_MESSAGE);
+    }
+
+    /**
+     * Collects the answer to blockList: lines {@code blocks <id> <base64>}, one or more
+     * per waypoint with blocks in the player's dimension, then {@code blocksEnd}. The
+     * base64 holds UTF-8 lines {@code <pos> <block>}, pos packed as BlockPos.asLong and
+     * block a registry id or {@link #LAVA}. A waypoint with many blocks is split over
+     * several lines, each of which reads on its own.
+     */
+    public static final class BlockList {
+        private final Map<Long, String> blocks = new LinkedHashMap<>();
+        private boolean done;
+
+        /** @return false when the line is malformed; it is then left out */
+        public boolean add(String message) {
+            if (message.equals(BLOCKS_END_MESSAGE)) {
+                done = true;
+                return true;
+            }
+            if (!message.startsWith(BLOCKS_MESSAGE)) return false;
+            String[] words = message.substring(BLOCKS_MESSAGE.length()).split(" ");
+            if (words.length != 2 || words[0].isEmpty()) return false;
+            String body;
+            try {
+                body = new String(Base64.getDecoder().decode(words[1]), StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+            Map<Long, String> read = new LinkedHashMap<>();
+            for (String line : body.split("\n")) {
+                String[] entry = line.split(" ");
+                if (entry.length != 2 || entry[1].isEmpty()) return false;
+                try {
+                    read.putIfAbsent(Long.parseLong(entry[0]), entry[1]);
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+            }
+            read.forEach(blocks::putIfAbsent);
+            return true;
+        }
+
+        /** Whether blocksEnd has come. */
+        public boolean done() {
+            return done;
+        }
+
+        /** Every block read so far, in the order they came. */
+        public List<BlockEntry> entries() {
+            List<BlockEntry> out = new ArrayList<>(blocks.size());
+            blocks.forEach((pos, block) -> out.add(new BlockEntry(pos, block)));
+            return out;
+        }
     }
 }
