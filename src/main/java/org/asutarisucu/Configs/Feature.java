@@ -50,7 +50,9 @@ public enum Feature {
     COMPARATOR_SIGNAL_VIEW("comparator_signal_view", false, "",
             "Comparator Signal View", "Show each comparator's output signal on its top face"),
     DESKTOP_DROP("desktop_drop", false, "",
-            "Desktop Drop", "Held items follow the cursor out of the window and drop onto the desktop");
+            "Desktop Drop", "Held items follow the cursor out of the window and drop onto the desktop"),
+    XAERO_WAYPOINT_SYNC("xaero_waypoint_sync", false, "",
+            "Xaero Waypoint Sync", "Keep waypoints shared on the server in Xaero's Minimap");
 
     public final FeatureConfig config;
     public final String displayName;

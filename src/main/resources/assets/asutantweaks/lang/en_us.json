@@ -191,6 +191,9 @@
   "asutantweaks.feature.desktop_drop.desc": "Held items follow the cursor out of the window",
   "asutantweaks.feature.desktop_drop.detail": "While you hold an item on the cursor in an inventory, it keeps following the cursor after it leaves the game window. The first click outside the window drops it onto the desktop; moving the cursor quickly as you click throws it. It only follows while the game is the active window.\nDropped blocks stay on the desktop until the game exits. Press on one to pick it up, drag it, and let go to drop or throw it.\nOnly what you see on the desktop changes. In the game the item stays on the cursor at the edge of the window. Windows only.",
   "asutantweaks.feature.comparator_signal_view.detail": "Shows the output signal strength of comparators within Comparator Signal Range on their top face.\nBlack values come from the server. Blue values are estimated on the client, and \"?\" means the comparator is lit but the estimate is 0.",
+  "asutantweaks.feature.xaero_waypoint_sync": "Xaero Waypoint Sync",
+  "asutantweaks.feature.xaero_waypoint_sync.desc": "Keep waypoints shared on the server in Xaero's Minimap",
+  "asutantweaks.feature.xaero_waypoint_sync.detail": "On a server with AsutanCarpet's xaeroWaypointSync rule, waypoints shared there are added to Xaero's Minimap when you join, and new ones as they are shared. A waypoint with the same name and coordinates that is already there is used instead of adding another.\nDeleting one of these waypoints in Xaero's Minimap deletes it on the server, and from everyone else's map.\nNeeds Xaero's Minimap. Nothing is sent to servers without the rule.",
 
   "asutantweaks.option.restock_count": "Restock Count",
   "asutantweaks.option.restock_count.detail": "Item Restock refills when the stack in your main hand has fewer items than this.",

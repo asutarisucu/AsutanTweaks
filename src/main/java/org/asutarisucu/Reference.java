@@ -16,6 +16,7 @@ import org.asutarisucu.tweak.TrencherVerify.TrencherVerifier;
 import org.asutarisucu.tweak.VisualiseLazyEntity.VisualiseLazyEntity;
 import org.asutarisucu.tweak.WorldEditGUI.SelectionGridRenderer;
 import org.asutarisucu.tweak.WorldEditGUI.WorldEditCui;
+import org.asutarisucu.tweak.XaeroWaypointSync.XaeroWaypointSync;
 
 //#if MC >= 12111
 //$$ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -46,6 +47,7 @@ public class Reference {
         WorldEditCui.register();
         ComparatorSignalView.register();
         TrencherVerifier.register();
+        XaeroWaypointSync.register();
         registerWorldRendering();
         registerHud();
     }

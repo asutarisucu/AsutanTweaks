@@ -167,6 +167,8 @@
   "asutantweaks.feature.desktop_drop.desc": "持っているアイテムがウィンドウの外までついてくる",
   "asutantweaks.feature.desktop_drop.detail": "インベントリでアイテムを持ったままカーソルをゲームのウィンドウの外に出すと、アイテムがカーソルについてきます。ウィンドウの外で最初にクリックした場所で、デスクトップに落ちます。カーソルを動かしながらクリックすると投げられます。ゲームのウィンドウがアクティブなときだけついてきます。\n落ちたブロックはゲームを終了するまでデスクトップに残ります。押すと掴み、ドラッグして離すと落とすか投げます。\n変わるのはデスクトップの見た目だけです。ゲームの中ではアイテムはカーソルに持ったまま、ウィンドウの端に残ります。Windows のみ対応しています。",
   "asutantweaks.feature.comparator_signal_view.detail": "「Comparator Signal Range」にあるコンパレータの出力信号の強さを、上面に刻印のように表示します。\n黒い数字はサーバーから取得した値、青い数字はクライアントで推測した値です。点灯しているのに推測値が0のときは「?」を出します。",
+  "asutantweaks.feature.xaero_waypoint_sync.desc": "サーバーで共有されたウェイポイントをXaero's Minimapに入れる",
+  "asutantweaks.feature.xaero_waypoint_sync.detail": "AsutanCarpetのxaeroWaypointSyncルールが有効なサーバーで、共有されたウェイポイントを入室時にXaero's Minimapに追加します。新しく共有されたものもその都度追加します。同じ名前と座標のウェイポイントが既にあれば、追加せずにそれを使います。\nこのウェイポイントをXaero's Minimapで消すと、サーバーの記録からも、ほかのプレイヤーのマップからも消えます。\nXaero's Minimapが必要です。ルールの無いサーバーには何も送りません。",
 
   "asutantweaks.option.restock_count.detail": "メインハンドの個数がこの値より少なくなると「Item Restock」が補充します。",
   "asutantweaks.option.void_height_ow.detail": "オーバーワールドでこのY座標より下に落ちると「Disable Void Dive」が働きます。",

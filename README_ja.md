@@ -114,3 +114,9 @@ AsutanTweaksはクライアントサイドで動作するFabricMODです。<br>
 >チェストの中身やほかのコンパレータの出力はクライアントに送られてこないため、推測には使えません。
 >そのため、コンパレータが点灯しているのに推測値が0になった場合は`?`と表示します。<br>
 >`Comparator Signal Range`で表示する範囲を、`Comparator Sync Interval`で同じコンパレータに問い合わせる間隔(tick)を設定できます。
+### XaeroWaypointSync
+>サーバーで共有されたウェイポイントを[Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap)に入れます。サーバーにはAsutanCarpetの`xaeroWaypointSync`ルールが必要です。<br>
+>入室時に、サーバーで共有されたウェイポイントをすべてXaero's Minimapに追加します。新しく共有されたものもその都度追加します。
+>同じ名前と座標のウェイポイントが既にあれば、追加せずにそれを使います。<br>
+>このウェイポイントをXaero's Minimapで消すと、サーバーの記録からも、ほかのプレイヤーのマップからも消えます。<br>
+>ルールの無いサーバーには何も送りません。

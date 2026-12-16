@@ -119,3 +119,9 @@ This means you can always transport the optimal amount of items.
 >Container contents and the output of other comparators are not sent to the client, so the estimate cannot use them.
 >If a comparator is lit but the estimate comes out as 0, `?` is shown instead.<br>
 >`Comparator Signal Range` sets how far comparators are shown, and `Comparator Sync Interval` sets how many ticks pass between two queries for the same comparator.
+### XaeroWaypointSync
+>Keeps the waypoints shared on a server in [Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap). The server needs the `xaeroWaypointSync` rule of AsutanCarpet.<br>
+>When you join, every waypoint shared on the server is added to Xaero's Minimap, and new ones are added as they are shared.
+>A waypoint with the same name and coordinates that is already there is used instead of adding another.<br>
+>Deleting one of these waypoints in Xaero's Minimap deletes it on the server, and from everyone else's map.<br>
+>Nothing is sent to a server without the rule.

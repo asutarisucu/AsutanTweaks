@@ -1,0 +1,160 @@
+package org.asutarisucu.tweak.XaeroWaypointSync;
+
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import org.asutarisucu.AsutanTweaks;
+import org.asutarisucu.Configs.Feature;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+//#if MC < 260100
+import net.minecraft.client.MinecraftClient;
+//#else
+//$$ import net.minecraft.client.Minecraft;
+//#endif
+
+/**
+ * Keeps the waypoints shared on a server with AsutanCarpet's xaeroWaypointSync rule
+ * in Xaero's Minimap. See {@link SyncProtocol} for the messages.
+ *
+ * Once per connection, when the server's command tree has {@code xaeroWaypoint} and
+ * Xaero's Minimap can take waypoints, {@code xaeroWaypoint sync} is sent and the
+ * server answers with every record. Each record is tied to a waypoint in Xaero's
+ * Minimap by its id. When a tied waypoint is deleted in Xaero's Minimap,
+ * {@code xaeroWaypoint remove <id>} is sent so the server removes it for everyone.
+ */
+public final class XaeroWaypointSync {
+
+    private static final int CHECK_INTERVAL_TICKS = 20;
+
+    /** Received adds and removes, in order, until Xaero's Minimap can take them. */
+    private static final List<SyncProtocol.Message> pending = new ArrayList<>();
+    private static final Map<String, XaeroSharedWaypoints.Binding> bindings = new LinkedHashMap<>();
+    private static boolean syncSent;
+    private static int checkCountdown;
+
+    private XaeroWaypointSync() {}
+
+    public static void register() {
+        ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> !onMessage(message.getString()));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> tick(client.player != null));
+        // DISCONNECT fires on the Netty IO thread.
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(XaeroWaypointSync::reset));
+    }
+
+    /** @return whether the message belongs to the sync, which keeps it out of chat even while the feature is off */
+    private static boolean onMessage(String text) {
+        if (!SyncProtocol.isSyncMessage(text)) return false;
+        if (!Feature.XAERO_WAYPOINT_SYNC.isEnabled() || XaeroSharedWaypoints.isUnavailable()) return true;
+        SyncProtocol.Message message = SyncProtocol.parse(text);
+        if (message == null) {
+            AsutanTweaks.LOGGER.info("[XaeroWaypointSync] Ignoring a malformed message: {}", text);
+            return true;
+        }
+        if (!message.isAdd()) pending.removeIf(m -> m.isAdd() && m.id().equals(message.id()));
+        pending.add(message);
+        return true;
+    }
+
+    private static void tick(boolean inWorld) {
+        if (!Feature.XAERO_WAYPOINT_SYNC.isEnabled()) {
+            // Records shared while it was off are fetched again when it is turned on.
+            syncSent = false;
+            return;
+        }
+        if (!inWorld) return;
+        Object session = XaeroSharedWaypoints.usableSession();
+        if (session == null) return;
+        if (!syncSent && hasServerCommand()) {
+            sendCommand(SyncProtocol.SYNC_COMMAND);
+            syncSent = true;
+        }
+        if (!pending.isEmpty()) applyPending(session);
+        if (--checkCountdown <= 0) {
+            checkCountdown = CHECK_INTERVAL_TICKS;
+            sendRemoved(session);
+        }
+    }
+
+    private static void applyPending(Object session) {
+        Set<Object> bound = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (XaeroSharedWaypoints.Binding b : bindings.values()) bound.add(b.waypoint());
+        Set<Object> changed = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (SyncProtocol.Message message : pending) {
+            if (message.isAdd()) {
+                if (bindings.containsKey(message.id())) continue;
+                XaeroSharedWaypoints.Added added = XaeroSharedWaypoints.add(session, message.text(), bound);
+                if (added == null) continue;
+                bindings.put(message.id(), added.binding());
+                bound.add(added.binding().waypoint());
+                if (added.created()) changed.add(added.binding().world());
+            } else {
+                XaeroSharedWaypoints.Binding binding = bindings.remove(message.id());
+                if (binding == null) continue;
+                bound.remove(binding.waypoint());
+                if (XaeroSharedWaypoints.remove(binding)) changed.add(binding.world());
+            }
+        }
+        pending.clear();
+        for (Object world : changed) XaeroSharedWaypoints.save(session, world);
+    }
+
+    /** Tells the server about tied waypoints that were deleted in Xaero's Minimap. */
+    private static void sendRemoved(Object session) {
+        for (Iterator<Map.Entry<String, XaeroSharedWaypoints.Binding>> it = bindings.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, XaeroSharedWaypoints.Binding> e = it.next();
+            switch (XaeroSharedWaypoints.stateOf(e.getValue(), session)) {
+                case PRESENT -> {}
+                case STALE -> it.remove();
+                case GONE -> {
+                    it.remove();
+                    if (hasServerCommand()) sendCommand(SyncProtocol.removeCommand(e.getKey()));
+                }
+            }
+        }
+    }
+
+    private static void reset() {
+        pending.clear();
+        bindings.clear();
+        syncSent = false;
+        checkCountdown = 0;
+    }
+
+    /**
+     * The command tree the server sends holds only what this player may run, and has
+     * {@code xaeroWaypoint} only while the rule is on, so nothing is sent to a server
+     * without it.
+     */
+//#if MC < 260100
+    private static boolean hasServerCommand() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.player == null || mc.player.networkHandler == null) return false;
+        return mc.player.networkHandler.getCommandDispatcher().getRoot().getChild(SyncProtocol.COMMAND) != null;
+    }
+
+    private static void sendCommand(String command) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.player != null && mc.player.networkHandler != null) mc.player.networkHandler.sendChatCommand(command);
+    }
+//#else
+//$$ private static boolean hasServerCommand() {
+//$$     Minecraft mc = Minecraft.getInstance();
+//$$     if (mc.player == null || mc.player.connection == null) return false;
+//$$     return mc.player.connection.getCommands().getRoot().getChild(SyncProtocol.COMMAND) != null;
+//$$ }
+//$$
+//$$ private static void sendCommand(String command) {
+//$$     Minecraft mc = Minecraft.getInstance();
+//$$     if (mc.player != null && mc.player.connection != null) mc.player.connection.sendCommand(command);
+//$$ }
+//#endif
+}
