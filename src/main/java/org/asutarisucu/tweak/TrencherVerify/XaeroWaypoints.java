@@ -244,6 +244,16 @@ final class XaeroWaypoints {
      * {@code source}. A card left with no blocks is dropped from the name, and a
      * waypoint left with no cards is taken out.
      */
+    /** Whether a waypoint made here still has blocks from {@code source}. */
+    static boolean watches(Object source) {
+        for (Made m : made) {
+            for (Object s : m.sources.values()) {
+                if (s == source) return true;
+            }
+        }
+        return false;
+    }
+
     static void blockGone(Object source, long pos) {
         if (made.isEmpty() || removeMethod == null) return;
         try {

@@ -761,10 +761,14 @@ public final class TrencherVerifier {
         if (sweepIndex >= sweepList.size()) {
             sweepList.clear();
             sweepFrom.clear();
-            for (Entry e : r.entries) addSweep(e.positions);
-            addSweep(r.lava);
-            addSweep(r.above);
-            addSweep(r.stacks);
+            // Only positions that are drawn or on a waypoint. The cards turned off, such as
+            // stone, can hold millions of positions and would make one round take minutes.
+            for (Entry e : r.entries) {
+                if (isSelected(e) || XaeroWaypoints.watches(e.positions)) addSweep(e.positions);
+            }
+            if (lavaSelected || XaeroWaypoints.watches(r.lava)) addSweep(r.lava);
+            if (aboveSelected || XaeroWaypoints.watches(r.above)) addSweep(r.above);
+            if (stackSelected || XaeroWaypoints.watches(r.stacks)) addSweep(r.stacks);
             sweepIndex = 0;
         }
         int end = Math.min(sweepList.size(), sweepIndex + SWEEP_PER_TICK);
