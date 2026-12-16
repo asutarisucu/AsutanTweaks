@@ -100,6 +100,101 @@ class SyncProtocolTest {
         assertEquals(new SyncProtocol.SharedWaypoint("a:b", "AB", 1, 0, 2, false, 0, true, 180, null), w);
     }
 
+    // ── Trencher Verify blocks ───────────────────────────────────
+
+    private static SyncProtocol.SharedWaypoint roundTrip(String text) {
+        return SyncProtocol.parseAddArgs(SyncProtocol.toAddArgs(text, () -> { throw new AssertionError(); }));
+    }
+
+    @Test
+    void shareTextHasXaerosShape() {
+        assertEquals("xaero-waypoint:Obsidian (3):O:10:-59:-20:4:false:0:Internal-overworld",
+                SyncProtocol.shareText("Obsidian (3)", "O", 10, -59, -20, 4, "Internal-overworld"));
+    }
+
+    @Test
+    void shareTextReadsBack() {
+        String text = SyncProtocol.shareText("Obsidian (3)", "O", 10, -59, -20, 4, "Internal-overworld");
+        assertEquals(new SyncProtocol.SharedWaypoint("Obsidian (3)", "O", 10, -59, -20, true, 4, false, 0,
+                "Internal-overworld"), roundTrip(text));
+    }
+
+    @Test
+    void colonsDashesAndUnderscoresSurvive() {
+        String name = "a:b-c_d*e (2)";
+        String text = SyncProtocol.shareText(name, "A:", 1, 2, 3, 0, "External");
+        SyncProtocol.SharedWaypoint w = roundTrip(text);
+        assertEquals(name, w.name());
+        assertEquals("A:", w.initials());
+        assertEquals(1, w.x());
+        assertEquals(2, w.y());
+        assertEquals(3, w.z());
+        assertEquals("External", w.destination());
+    }
+
+    @Test
+    void formattingCodesAreDropped() {
+        // onWaypointReceived removes "§." from the whole text, so the name is sent without them.
+        String text = SyncProtocol.shareText("§cRed (5)§", "R§", 7, 8, 9, 1, "External");
+        assertFalse(text.contains("§"));
+        SyncProtocol.SharedWaypoint w = roundTrip(text);
+        assertEquals("Red (5)", w.name());
+        assertEquals("R", w.initials());
+        assertEquals(7, w.x());
+        assertEquals("External", w.destination());
+    }
+
+    @Test
+    void namesFitXaerosLimit() {
+        assertEquals("Obsidian (3)", SyncProtocol.waypointName("Obsidian", 3));
+        String name = SyncProtocol.waypointName("Waxed Weathered Cut Copper Stairs", 12345);
+        assertEquals(32, name.length());
+        assertTrue(name.endsWith(" (12345)"));
+        assertTrue(roundTrip(SyncProtocol.shareText(name, "W", 0, 0, 0, 0, "External")) != null);
+        assertEquals("O", SyncProtocol.initials("obsidian"));
+        assertEquals("T", SyncProtocol.initials(""));
+    }
+
+    @Test
+    void encodingMatchesPacketByteBuf() {
+        byte[] body = SyncProtocol.encodeBlocks("ab", java.util.List.of(new SyncProtocol.BlockEntry(1L, "x")));
+        assertArrayEquals(new byte[] {2, 'a', 'b', 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 'x'}, body);
+        byte[] many = SyncProtocol.encodeBlocks("", java.util.Collections.nCopies(300, new SyncProtocol.BlockEntry(-1L, "")));
+        // VarInt 300 = 0xAC 0x02
+        assertEquals((byte) 0xAC, many[1]);
+        assertEquals(2, many[2]);
+    }
+
+    @Test
+    void blocksAreSplitUnderTheLimit() {
+        String text = SyncProtocol.shareText("Obsidian (40000)", "O", 1, 2, 3, 0, "Internal-overworld");
+        java.util.List<SyncProtocol.BlockEntry> entries = new java.util.ArrayList<>();
+        for (int i = 0; i < 40000; i++) {
+            entries.add(new SyncProtocol.BlockEntry(i * 31L - 7, i % 3 == 0 ? "#lava" : "minecraft:waxed_weathered_cut_copper_stairs"));
+        }
+        java.util.List<java.util.List<SyncProtocol.BlockEntry>> parts = SyncProtocol.splitBlocks(text, entries);
+        assertTrue(parts.size() > 1);
+        java.util.List<SyncProtocol.BlockEntry> joined = new java.util.ArrayList<>();
+        for (java.util.List<SyncProtocol.BlockEntry> part : parts) {
+            byte[] body = SyncProtocol.encodeBlocks(text, part);
+            assertTrue(body.length <= SyncProtocol.MAX_PAYLOAD_BYTES, "payload of " + body.length + " bytes");
+            assertFalse(part.isEmpty());
+            // Every part starts with the same text.
+            byte[] head = SyncProtocol.encodeBlocks(text, java.util.List.of());
+            assertArrayEquals(java.util.Arrays.copyOf(head, head.length - 1), java.util.Arrays.copyOf(body, head.length - 1));
+            joined.addAll(part);
+        }
+        assertEquals(entries, joined);
+    }
+
+    @Test
+    void smallGroupIsOnePayload() {
+        java.util.List<SyncProtocol.BlockEntry> entries = java.util.List.of(
+                new SyncProtocol.BlockEntry(5L, "minecraft:obsidian"), new SyncProtocol.BlockEntry(6L, "#lava"));
+        assertEquals(java.util.List.of(entries), SyncProtocol.splitBlocks("xaero-waypoint:a:A:1:2:3:0:false:0:External", entries));
+        assertTrue(SyncProtocol.splitBlocks("t", java.util.List.of()).isEmpty());
+    }
+
     @Test
     void badArgsGiveNull() {
         assertNull(SyncProtocol.parseAddArgs(new String[] {"xaero_waypoint_add", "", "A", "1", "2", "3", "0", "false", "0"}));

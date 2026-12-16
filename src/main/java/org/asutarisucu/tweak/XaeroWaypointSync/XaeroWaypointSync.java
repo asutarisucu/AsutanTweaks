@@ -1,5 +1,6 @@
 package org.asutarisucu.tweak.XaeroWaypointSync;
 
+import com.mojang.brigadier.tree.CommandNode;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -44,6 +45,7 @@ public final class XaeroWaypointSync {
     private XaeroWaypointSync() {}
 
     public static void register() {
+        BlocksChannel.register();
         ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> !onMessage(message.getString()));
         ClientTickEvents.END_CLIENT_TICK.register(client -> tick(client.player != null));
         // DISCONNECT fires on the Netty IO thread.
@@ -122,6 +124,56 @@ public final class XaeroWaypointSync {
         }
     }
 
+    // ── Trencher Verify blocks ───────────────────────────────────
+
+    /** A group of blocks for one waypoint, and the block its waypoint sits on. */
+    public record BlockGroup(int x, int y, int z, Iterable<Long> blocks) {}
+
+    /**
+     * Whether waypoints should go to the server with their blocks instead of being
+     * made here: the feature is on, the server has {@code xaeroWaypoint blocks}, and
+     * it takes the payload.
+     */
+    public static boolean canShareBlocks() {
+        return Feature.XAERO_WAYPOINT_SYNC.isEnabled()
+                && hasServerCommand(SyncProtocol.BLOCKS_SUBCOMMAND)
+                && BlocksChannel.canSend();
+    }
+
+    /**
+     * Sends each group with blocks to the server, named like Trencher Verify's own
+     * waypoints, e.g. "Obsidian (3)". The waypoints come back with the server's add.
+     *
+     * @param lava     whether the blocks are lava found by Trencher Verify, sent as {@link SyncProtocol#LAVA}
+     * @param dimScale coordinate scale of the player's dimension
+     * @return how many groups were sent, or -1 when Xaero's Minimap cannot say where they go
+     */
+    public static int shareBlocks(List<BlockGroup> groups, boolean lava, String card, double dimScale) {
+        Object session = XaeroSharedWaypoints.usableSession();
+        XaeroSharedWaypoints.ShareTarget target =
+                session == null ? null : XaeroSharedWaypoints.shareTarget(session, dimScale);
+        if (target == null) return -1;
+        String initials = SyncProtocol.initials(card);
+        int sent = 0;
+        for (BlockGroup g : groups) {
+            List<SyncProtocol.BlockEntry> entries = new ArrayList<>();
+            for (long pos : g.blocks()) {
+                String block = lava ? SyncProtocol.LAVA : BlocksChannel.blockId(pos);
+                if (block == null) return sent;
+                entries.add(new SyncProtocol.BlockEntry(pos, block));
+            }
+            if (entries.isEmpty()) continue;
+            String text = SyncProtocol.shareText(SyncProtocol.waypointName(card, entries.size()), initials,
+                    (int) Math.floor(g.x() * target.scale()), g.y(), (int) Math.floor(g.z() * target.scale()),
+                    target.color(), target.destination());
+            for (List<SyncProtocol.BlockEntry> part : SyncProtocol.splitBlocks(text, entries)) {
+                BlocksChannel.send(SyncProtocol.encodeBlocks(text, part));
+            }
+            sent++;
+        }
+        return sent;
+    }
+
     private static void reset() {
         pending.clear();
         bindings.clear();
@@ -132,13 +184,22 @@ public final class XaeroWaypointSync {
     /**
      * The command tree the server sends holds only what this player may run, and has
      * {@code xaeroWaypoint} only while the rule is on, so nothing is sent to a server
-     * without it.
+     * without it. {@code children} are looked for under {@code xaeroWaypoint}.
      */
+    private static boolean hasChildren(CommandNode<?> root, String... children) {
+        CommandNode<?> node = root.getChild(SyncProtocol.COMMAND);
+        for (String child : children) {
+            if (node == null) return false;
+            node = node.getChild(child);
+        }
+        return node != null;
+    }
+
 //#if MC < 260100
-    private static boolean hasServerCommand() {
+    private static boolean hasServerCommand(String... children) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null || mc.player.networkHandler == null) return false;
-        return mc.player.networkHandler.getCommandDispatcher().getRoot().getChild(SyncProtocol.COMMAND) != null;
+        return hasChildren(mc.player.networkHandler.getCommandDispatcher().getRoot(), children);
     }
 
     private static void sendCommand(String command) {
@@ -146,10 +207,10 @@ public final class XaeroWaypointSync {
         if (mc.player != null && mc.player.networkHandler != null) mc.player.networkHandler.sendChatCommand(command);
     }
 //#else
-//$$ private static boolean hasServerCommand() {
+//$$ private static boolean hasServerCommand(String... children) {
 //$$     Minecraft mc = Minecraft.getInstance();
 //$$     if (mc.player == null || mc.player.connection == null) return false;
-//$$     return mc.player.connection.getCommands().getRoot().getChild(SyncProtocol.COMMAND) != null;
+//$$     return hasChildren(mc.player.connection.getCommands().getRoot(), children);
 //$$ }
 //$$
 //$$ private static void sendCommand(String command) {

@@ -1497,6 +1497,7 @@ public class TweaksConfigScreen extends Screen {
                 : TrencherVerifier.addWaypoints((String) card, fixedLabel(r, (String) card));
         if (w == TrencherVerifier.WAYPOINTS_MISSING) showToast(Lang.get("ui.trencher.waypoints_missing"), true);
         else if (w == TrencherVerifier.WAYPOINTS_UNAVAILABLE) showToast(Lang.get("ui.trencher.waypoints_unavailable"), true);
+        else if (w.shared() > 0) showToast(Lang.format("ui.trencher.waypoints_shared", w.shared()), false);
         else if (w.removed() > 0) showToast(Lang.format("ui.trencher.waypoints_changed", w.added(), w.renamed(), w.removed()), false);
         else if (w.added() == 0 && w.renamed() == 0 && cardCount(r, card) == 0) showToast(Lang.get("ui.trencher.waypoints_none"), true);
         else if (w.added() == 0 && w.renamed() == 0) showToast(Lang.get("ui.trencher.waypoints_unchanged"), false);

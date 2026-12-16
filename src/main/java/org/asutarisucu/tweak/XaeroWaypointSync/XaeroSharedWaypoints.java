@@ -40,6 +40,7 @@ import java.util.Set;
  * xaero/hud/minimap/world/state/MinimapWorldStateUpdater.class,
  * xaero/hud/minimap/world/MinimapWorldManager.class,
  * xaero/hud/minimap/world/MinimapWorld.class,
+ * xaero/hud/minimap/world/MinimapDimensionHelper.class,
  * xaero/hud/minimap/world/container/MinimapWorldContainer.class,
  * xaero/hud/minimap/world/io/MinimapWorldManagerIO.class,
  * xaero/hud/minimap/waypoint/set/WaypointSet.class,
@@ -54,6 +55,13 @@ final class XaeroSharedWaypoints {
 
     /** A waypoint tied to a server record: the session and world it was found in. */
     record Binding(Object session, Object world, Object waypoint) {}
+
+    /**
+     * Where a waypoint shared now goes: the coordinate scale from the player's
+     * dimension to the current waypoint world, a colour index, and the destination
+     * part of the share text.
+     */
+    record ShareTarget(double scale, int color, String destination) {}
 
     /** What {@link #add} did: the waypoint it bound, and whether it had to make it. */
     record Added(Binding binding, boolean created) {}
@@ -75,7 +83,7 @@ final class XaeroSharedWaypoints {
                 getSharedDestinationDetails, getReceivedDestinationWorld, getIterableWaypointSets,
                 getCurrentWaypointSet, getContainer, getContainerPath, getWorlds, getWaypoints, setAdd,
                 setRemove, getName, getX, getY, getZ, setRotation, setYaw, colorValues, colorFromIndex,
-                saveWorld;
+                colorGetRandom, saveWorld, getDimensionHelper, getDimCoordinateScale;
         final Constructor<?> newWaypoint;
         final Object normal;
 
@@ -129,6 +137,10 @@ final class XaeroSharedWaypoints {
             setYaw = waypoint.getMethod("setYaw", int.class);
             colorValues = color.getMethod("values");
             colorFromIndex = color.getMethod("fromIndex", int.class);
+            colorGetRandom = color.getMethod("getRandom");
+            getDimensionHelper = session.getMethod("getDimensionHelper");
+            getDimCoordinateScale = Class.forName("xaero.hud.minimap.world.MinimapDimensionHelper")
+                    .getMethod("getDimCoordinateScale", world);
             saveWorld = io.getMethod("saveWorld", world);
             newWaypoint = waypoint.getConstructor(int.class, int.class, int.class, String.class, String.class,
                     color, purpose, boolean.class, boolean.class);
@@ -217,6 +229,32 @@ final class XaeroSharedWaypoints {
             a.setYaw.invoke(w, shared.yaw());
             a.setAdd.invoke(a.getCurrentWaypointSet.invoke(world), w);
             return new Added(new Binding(session, world, w), true);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            fail(e);
+            return null;
+        }
+    }
+
+    /**
+     * The values a waypoint made now in the current waypoint world would be shared
+     * with. The scale and colour are chosen as Trencher Verify's own waypoints
+     * choose them (MinimapDimensionHelper.getDimCoordinateScale and
+     * WaypointColor.getRandom), and the destination is what onShareConfirmationResult
+     * puts in the share text: getSharedDestinationDetails(world.getContainer()).
+     *
+     * @param dimScale coordinate scale of the player's dimension
+     * @return null when a call fails
+     */
+    static ShareTarget shareTarget(Object session, double dimScale) {
+        Api a = api();
+        if (a == null) return null;
+        try {
+            Object world = a.getCurrentWorld.invoke(a.getWorldManager.invoke(session));
+            double worldScale = (Double) a.getDimCoordinateScale.invoke(a.getDimensionHelper.invoke(session), world);
+            int color = ((Enum<?>) a.colorGetRandom.invoke(null)).ordinal();
+            Object sharing = a.getSharing.invoke(a.getWaypointSession.invoke(session));
+            String destination = (String) a.getSharedDestinationDetails.invoke(sharing, a.getContainer.invoke(world));
+            return new ShareTarget(dimScale / worldScale, color, destination);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             fail(e);
             return null;

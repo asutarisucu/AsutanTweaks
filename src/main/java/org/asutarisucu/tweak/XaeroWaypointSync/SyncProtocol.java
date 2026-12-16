@@ -1,7 +1,10 @@
 package org.asutarisucu.tweak.XaeroWaypointSync;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -19,6 +22,13 @@ import java.util.function.Supplier;
  * ClientEvents.handleClientSendChatEvent and WaypointSharingHandler.onWaypointAdd,
  * read with javap from xaerominimap-fabric-26.2-26.4.2.jar and
  * Xaeros_Minimap_25.0.0_Fabric_1.19.4.jar. Both jars do the same there.
+ * {@link #shareText} makes the text the way WaypointSharingHandler.onShareConfirmationResult
+ * does in the same jars.
+ *
+ * Trencher Verify sends its groups of blocks to the xaeroWaypointSyncBlocks rule
+ * in the custom payload {@code asutan_carpet:xaero_waypoint_blocks}: a share text and
+ * the blocks to be removed, see {@link #encodeBlocks}. The server sends the waypoint
+ * back to everyone with an add, and removes it once all the blocks are gone.
  */
 public final class SyncProtocol {
 
@@ -109,6 +119,140 @@ public final class SyncProtocol {
     /** WaypointSharingHandler.restoreFormatting. */
     static String restoreFormatting(String s) {
         return s.replace("^ast^", "*").replace("-", "_").replace("^min^", "-");
+    }
+
+    /** WaypointSharingHandler.removeFormatting. */
+    static String removeFormatting(String s) {
+        return s.replace("-", "^min^").replace("_", "-").replace("*", "^ast^");
+    }
+
+    // ── Trencher Verify blocks ───────────────────────────────────
+
+    /** The custom payload AsutanCarpet's xaeroWaypointSyncBlocks rule takes. */
+    public static final String BLOCKS_NAMESPACE = "asutan_carpet";
+    public static final String BLOCKS_PATH = "xaero_waypoint_blocks";
+    public static final String BLOCKS_SUBCOMMAND = "blocks";
+    /** Block id sent for a position found as lava; the server checks the fluid there instead. */
+    public static final String LAVA = "#lava";
+    public static final int MAX_PAYLOAD_BYTES = 30000;
+    /** onWaypointAdd refuses longer names. */
+    static final int MAX_NAME_LENGTH = 32;
+
+    /** A position, packed as BlockPos.asLong, and the registry id of the block there. */
+    public record BlockEntry(long pos, String block) {}
+
+    /**
+     * The share text WaypointSharingHandler.onShareConfirmationResult sends for a
+     * waypoint with these values, with rotation off and yaw 0:
+     * {@code xaero-waypoint:<name>:<initials>:<x>:<y>:<z>:<colour>:false:0:<destination>},
+     * the name and initials put through Waypoint.getNameSafe("^col^") and
+     * removeFormatting. Formatting codes are dropped from the name and initials
+     * first, since onWaypointReceived drops them on the receiving side.
+     *
+     * @param destination what getSharedDestinationDetails gives for the waypoint's world
+     */
+    public static String shareText(String name, String initials, int x, int y, int z, int color, String destination) {
+        return SHARE_PREFIX + safe(name) + ":" + safe(initials) + ":" + x + ":" + y + ":" + z + ":" + color
+                + ":false:0:" + destination;
+    }
+
+    private static String safe(String s) {
+        return removeFormatting(stripFormattingCodes(s).replace(":", "^col^"));
+    }
+
+    static String stripFormattingCodes(String s) {
+        return s.replaceAll("§.", "").replace("§", "");
+    }
+
+    /**
+     * "Obsidian (3)", the way Trencher Verify names its waypoints, with the card name
+     * cut so the whole fits the 32 characters onWaypointAdd takes.
+     */
+    public static String waypointName(String card, int count) {
+        card = stripFormattingCodes(card);
+        String suffix = " (" + count + ")";
+        int room = MAX_NAME_LENGTH - suffix.length();
+        if (card.length() > room) {
+            int end = Math.max(room, 0);
+            if (end > 0 && Character.isHighSurrogate(card.charAt(end - 1))) end--;
+            card = card.substring(0, end);
+        }
+        return card + suffix;
+    }
+
+    /** First letter of the card name, upper-cased, or "T"; the same as Trencher Verify's own waypoints. */
+    public static String initials(String card) {
+        card = stripFormattingCodes(card);
+        return card.isEmpty() ? "T" : card.substring(0, card.offsetByCodePoints(0, 1)).toUpperCase();
+    }
+
+    /**
+     * The payload body: writeString(text), writeVarInt(n), then n times writeLong(pos)
+     * and writeString(block), in the encoding PacketByteBuf / FriendlyByteBuf uses
+     * (a string is its UTF-8 length as a VarInt, then the bytes; a long is 8 bytes,
+     * big-endian).
+     */
+    public static byte[] encodeBlocks(String text, List<BlockEntry> entries) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        writeString(out, text);
+        writeVarInt(out, entries.size());
+        for (BlockEntry e : entries) {
+            for (int shift = 56; shift >= 0; shift -= 8) out.write((int) (e.pos() >>> shift));
+            writeString(out, e.block());
+        }
+        return out.toByteArray();
+    }
+
+    /**
+     * Splits the entries into payloads of at most {@link #MAX_PAYLOAD_BYTES} each, all
+     * with the same text. The order of the entries is kept.
+     */
+    public static List<List<BlockEntry>> splitBlocks(String text, List<BlockEntry> entries) {
+        int textBytes = stringSize(text);
+        List<List<BlockEntry>> out = new ArrayList<>();
+        List<BlockEntry> current = new ArrayList<>();
+        int currentBytes = 0;
+        for (BlockEntry e : entries) {
+            int size = 8 + stringSize(e.block());
+            if (!current.isEmpty()
+                    && textBytes + varIntSize(current.size() + 1) + currentBytes + size > MAX_PAYLOAD_BYTES) {
+                out.add(current);
+                current = new ArrayList<>();
+                currentBytes = 0;
+            }
+            current.add(e);
+            currentBytes += size;
+        }
+        if (!current.isEmpty()) out.add(current);
+        return out;
+    }
+
+    private static int stringSize(String s) {
+        int n = s.getBytes(StandardCharsets.UTF_8).length;
+        return varIntSize(n) + n;
+    }
+
+    private static int varIntSize(int value) {
+        int size = 1;
+        while ((value & ~0x7F) != 0) {
+            value >>>= 7;
+            size++;
+        }
+        return size;
+    }
+
+    private static void writeString(ByteArrayOutputStream out, String s) {
+        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        writeVarInt(out, bytes.length);
+        out.write(bytes, 0, bytes.length);
+    }
+
+    private static void writeVarInt(ByteArrayOutputStream out, int value) {
+        while ((value & ~0x7F) != 0) {
+            out.write((value & 0x7F) | 0x80);
+            value >>>= 7;
+        }
+        out.write(value);
     }
 
     /**

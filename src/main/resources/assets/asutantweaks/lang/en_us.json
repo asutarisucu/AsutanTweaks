@@ -101,6 +101,7 @@
   "asutantweaks.ui.trencher.waypoints_none": "This card has no blocks",
   "asutantweaks.ui.trencher.waypoints_missing": "Xaero's Minimap is not installed",
   "asutantweaks.ui.trencher.waypoints_unavailable": "Could not add waypoints to Xaero's Minimap",
+  "asutantweaks.ui.trencher.waypoints_shared": "Shared %d waypoints through the server",
   "asutantweaks.enum.trencherareasource.litematica": "Litematica",
   "asutantweaks.enum.trencherareasource.manual": "Coordinates",
 
@@ -193,7 +194,7 @@
   "asutantweaks.feature.comparator_signal_view.detail": "Shows the output signal strength of comparators within Comparator Signal Range on their top face.\nBlack values come from the server. Blue values are estimated on the client, and \"?\" means the comparator is lit but the estimate is 0.",
   "asutantweaks.feature.xaero_waypoint_sync": "Xaero Waypoint Sync",
   "asutantweaks.feature.xaero_waypoint_sync.desc": "Keep waypoints shared on the server in Xaero's Minimap",
-  "asutantweaks.feature.xaero_waypoint_sync.detail": "On a server with AsutanCarpet's xaeroWaypointSync rule, waypoints shared there are added to Xaero's Minimap when you join, and new ones as they are shared. A waypoint with the same name and coordinates that is already there is used instead of adding another.\nDeleting one of these waypoints in Xaero's Minimap deletes it on the server, and from everyone else's map.\nNeeds Xaero's Minimap. Nothing is sent to servers without the rule.",
+  "asutantweaks.feature.xaero_waypoint_sync.detail": "On a server with AsutanCarpet's xaeroWaypointSync rule, waypoints shared there are added to Xaero's Minimap when you join, and new ones as they are shared. A waypoint with the same name and coordinates that is already there is used instead of adding another.\nDeleting one of these waypoints in Xaero's Minimap deletes it on the server, and from everyone else's map.\nWhen the server also has the xaeroWaypointSyncBlocks rule, Add as Waypoints in Trencher Verify sends each group of blocks to the server instead of adding temporary waypoints here. Everyone gets the same waypoint, and it is removed once all its blocks are gone.\nNeeds Xaero's Minimap. Nothing is sent to servers without the rule.",
 
   "asutantweaks.option.restock_count": "Restock Count",
   "asutantweaks.option.restock_count.detail": "Item Restock refills when the stack in your main hand has fewer items than this.",

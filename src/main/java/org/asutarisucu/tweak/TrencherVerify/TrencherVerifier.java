@@ -7,6 +7,7 @@ import org.asutarisucu.Configs.Configs;
 import org.asutarisucu.lib.config.TrencherAreaSource;
 import org.asutarisucu.lib.render.Color;
 import org.asutarisucu.lib.render.WorldRenderer;
+import org.asutarisucu.tweak.XaeroWaypointSync.XaeroWaypointSync;
 
 //#if MC < 12111
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
@@ -386,9 +387,14 @@ public final class TrencherVerifier {
 
     /**
      * What adding a card's waypoints did: waypoints made, earlier waypoints whose
-     * name changed, and earlier waypoints taken off because no blocks were left on them.
+     * name changed, earlier waypoints taken off because no blocks were left on them,
+     * and groups sent to the server for Xaero Waypoint Sync instead.
      */
-    public record WaypointResult(int added, int renamed, int removed) {}
+    public record WaypointResult(int added, int renamed, int removed, int shared) {
+        public WaypointResult(int added, int renamed, int removed) {
+            this(added, renamed, removed, 0);
+        }
+    }
 
     /** Xaero's Minimap is not installed. */
     public static final WaypointResult WAYPOINTS_MISSING = new WaypointResult(-1, 0, 0);
@@ -418,6 +424,14 @@ public final class TrencherVerifier {
 //#else
 //$$     double scale = Minecraft.getInstance().level.dimensionType().coordinateScale();
 //#endif
+        if (XaeroWaypointSync.canShareBlocks()) {
+            List<XaeroWaypointSync.BlockGroup> share = new ArrayList<>();
+            for (XaeroWaypoints.Group g : groups(positions)) {
+                share.add(new XaeroWaypointSync.BlockGroup(g.x(), g.y(), g.z(), g.blocks()));
+            }
+            int shared = XaeroWaypointSync.shareBlocks(share, positions == result.lava, name, scale);
+            return shared < 0 ? WAYPOINTS_UNAVAILABLE : new WaypointResult(0, 0, 0, shared);
+        }
         // With no blocks left the card is still passed on, so its old waypoints are taken off.
         return XaeroWaypoints.add(groups(positions), positions, name, scale);
     }
