@@ -430,7 +430,8 @@ public final class TrencherVerifier {
                 share.add(new XaeroWaypointSync.BlockGroup(g.x(), g.y(), g.z(), g.blocks()));
             }
             int shared = XaeroWaypointSync.shareBlocks(share, positions == result.lava, name, scale);
-            return shared < 0 ? WAYPOINTS_UNAVAILABLE : new WaypointResult(0, 0, 0, shared);
+            if (shared >= 0) return new WaypointResult(0, 0, 0, shared);
+            if (shared != XaeroWaypointSync.PAYLOAD_FAILED) return WAYPOINTS_UNAVAILABLE;
         }
         // With no blocks left the card is still passed on, so its old waypoints are taken off.
         return XaeroWaypoints.add(groups(positions), positions, name, scale);

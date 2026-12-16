@@ -126,18 +126,23 @@ public final class XaeroWaypointSync {
 
     // ── Trencher Verify blocks ───────────────────────────────────
 
+    /** {@link #shareBlocks} could not make a payload; the caller makes its waypoints itself. */
+    public static final int PAYLOAD_FAILED = -2;
+
     /** A group of blocks for one waypoint, and the block its waypoint sits on. */
     public record BlockGroup(int x, int y, int z, Iterable<Long> blocks) {}
 
     /**
      * Whether waypoints should go to the server with their blocks instead of being
      * made here: the feature is on, the server has {@code xaeroWaypoint blocks}, and
-     * it takes the payload.
+     * it takes the payload, which can be made here (with AsutanCarpet loaded, its
+     * createPayload is found).
      */
     public static boolean canShareBlocks() {
         return Feature.XAERO_WAYPOINT_SYNC.isEnabled()
                 && hasServerCommand(SyncProtocol.BLOCKS_SUBCOMMAND)
-                && BlocksChannel.canSend();
+                && BlocksChannel.canSend()
+                && BlocksChannel.canMake();
     }
 
     /**
@@ -146,7 +151,8 @@ public final class XaeroWaypointSync {
      *
      * @param lava     whether the blocks are lava found by Trencher Verify, sent as {@link SyncProtocol#LAVA}
      * @param dimScale coordinate scale of the player's dimension
-     * @return how many groups were sent, or -1 when Xaero's Minimap cannot say where they go
+     * @return how many groups were sent, -1 when Xaero's Minimap cannot say where they go,
+     *         or {@link #PAYLOAD_FAILED} when a payload could not be made and nothing was sent
      */
     public static int shareBlocks(List<BlockGroup> groups, boolean lava, String card, double dimScale) {
         Object session = XaeroSharedWaypoints.usableSession();
@@ -154,12 +160,14 @@ public final class XaeroWaypointSync {
                 session == null ? null : XaeroSharedWaypoints.shareTarget(session, dimScale);
         if (target == null) return -1;
         String initials = SyncProtocol.initials(card);
-        int sent = 0;
+        // Every payload is made before any is sent, so a failure sends nothing.
+        List<Object> payloads = new ArrayList<>();
+        int groupCount = 0;
         for (BlockGroup g : groups) {
             List<SyncProtocol.BlockEntry> entries = new ArrayList<>();
             for (long pos : g.blocks()) {
                 String block = lava ? SyncProtocol.LAVA : BlocksChannel.blockId(pos);
-                if (block == null) return sent;
+                if (block == null) return -1;
                 entries.add(new SyncProtocol.BlockEntry(pos, block));
             }
             if (entries.isEmpty()) continue;
@@ -167,11 +175,14 @@ public final class XaeroWaypointSync {
                     (int) Math.floor(g.x() * target.scale()), g.y(), (int) Math.floor(g.z() * target.scale()),
                     target.color(), target.destination());
             for (List<SyncProtocol.BlockEntry> part : SyncProtocol.splitBlocks(text, entries)) {
-                BlocksChannel.send(SyncProtocol.encodeBlocks(text, part));
+                Object payload = BlocksChannel.make(text, part);
+                if (payload == null) return PAYLOAD_FAILED;
+                payloads.add(payload);
             }
-            sent++;
+            groupCount++;
         }
-        return sent;
+        for (Object payload : payloads) BlocksChannel.send(payload);
+        return groupCount;
     }
 
     private static void reset() {
