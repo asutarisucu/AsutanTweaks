@@ -52,6 +52,17 @@ class SyncProtocolTest {
     }
 
     @Test
+    void removedIsDecoded() {
+        SyncProtocol.Message m = SyncProtocol.parse("asutan_carpet:xaero_waypoint removed 9 " + b64(SHARE));
+        assertEquals(SyncProtocol.Kind.REMOVED, m.kind());
+        assertFalse(m.isAdd());
+        assertEquals("9", m.id());
+        assertEquals(SHARE, m.text());
+        assertEquals(SyncProtocol.Kind.ADD, SyncProtocol.parse("asutan_carpet:xaero_waypoint add 9 " + b64(SHARE)).kind());
+        assertEquals(SyncProtocol.Kind.REMOVE, SyncProtocol.parse("asutan_carpet:xaero_waypoint remove 9").kind());
+    }
+
+    @Test
     void malformedMessagesGiveNull() {
         assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint add 7"));
         assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint add 7 !!!notbase64"));
@@ -59,6 +70,11 @@ class SyncProtocolTest {
         assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint remove"));
         assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint remove 1 2"));
         assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint move 1"));
+        assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint removed 7"));
+        assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint removed  " + b64(SHARE)));
+        assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint removed 7 !!!notbase64"));
+        assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint removed 7 " + b64("just text")));
+        assertNull(SyncProtocol.parse("asutan_carpet:xaero_waypoint removed 7 " + b64(SHARE) + " x"));
     }
 
     @Test

@@ -15,9 +15,12 @@ import java.util.function.Supplier;
  * The server side is the xaeroWaypointSync rule of AsutanCarpet. This client sends
  * {@code xaeroWaypoint sync} and {@code xaeroWaypoint remove <id>} as commands, and
  * the server answers with system chat lines
- * {@code asutan_carpet:xaero_waypoint add <id> <base64>} and
- * {@code asutan_carpet:xaero_waypoint remove <id>}. The base64 part is the UTF-8
- * share text that Xaero's Minimap sends to chat when a waypoint is shared.
+ * {@code asutan_carpet:xaero_waypoint add <id> <base64>},
+ * {@code asutan_carpet:xaero_waypoint remove <id>} and
+ * {@code asutan_carpet:xaero_waypoint removed <id> <base64>}. The base64 part is the UTF-8
+ * share text that Xaero's Minimap sends to chat when a waypoint is shared. The answer
+ * to sync starts with a removed for each record the server has removed, for a player
+ * who was away when it was removed, and goes on with an add for each record it keeps.
  *
  * {@link #toAddArgs} and {@link #parseAddArgs} follow what Xaero's Minimap does
  * with that share text in WaypointSharingHandler.onWaypointReceived,
@@ -43,10 +46,17 @@ public final class SyncProtocol {
     static final String OLD_SHARE_PREFIX = "xaero_waypoint:";
     static final String ADD_PREFIX = "xaero_waypoint_add:";
 
-    /** An add (text is the share text) or a remove (text is null). */
-    public record Message(String id, String text) {
+    public enum Kind {
+        ADD,
+        REMOVE,
+        /** A record the server removed, perhaps while this client was away. */
+        REMOVED
+    }
+
+    /** text is the share text, or null for a remove. */
+    public record Message(Kind kind, String id, String text) {
         public boolean isAdd() {
-            return text != null;
+            return kind == Kind.ADD;
         }
     }
 
@@ -64,16 +74,17 @@ public final class SyncProtocol {
         return message.startsWith(MESSAGE_PREFIX);
     }
 
-    /** The add or remove in a sync message, or null when it is not one or is malformed. */
+    /** The add, remove or removed in a sync message, or null when it is not one or is malformed. */
     public static Message parse(String message) {
         if (!isSyncMessage(message)) return null;
         String[] words = message.substring(MESSAGE_PREFIX.length()).split(" ");
-        if (words.length == 3 && words[0].equals("add") && !words[1].isEmpty()) {
+        if (words.length == 3 && (words[0].equals("add") || words[0].equals("removed")) && !words[1].isEmpty()) {
             String text = decode(words[2]);
-            return text == null ? null : new Message(words[1], text);
+            if (text == null) return null;
+            return new Message(words[0].equals("add") ? Kind.ADD : Kind.REMOVED, words[1], text);
         }
         if (words.length == 2 && words[0].equals("remove") && !words[1].isEmpty()) {
-            return new Message(words[1], null);
+            return new Message(Kind.REMOVE, words[1], null);
         }
         return null;
     }

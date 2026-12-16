@@ -5,6 +5,8 @@ import org.asutarisucu.AsutanTweaks;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -66,6 +68,9 @@ final class XaeroSharedWaypoints {
 
     /** What {@link #add} did: the waypoint it bound, and whether it had to make it. */
     record Added(Binding binding, boolean created) {}
+
+    /** A shared waypoint read from its share text, and the world it goes to. */
+    private record Destination(SyncProtocol.SharedWaypoint shared, Object world) {}
 
     enum State {
         /** The waypoint is still in one of its world's sets. */
@@ -192,36 +197,15 @@ final class XaeroSharedWaypoints {
         Api a = api();
         if (a == null) return null;
         try {
-            Object manager = a.getWorldManager.invoke(session);
-            Object sharing = a.getSharing.invoke(a.getWaypointSession.invoke(session));
-            String[] args = SyncProtocol.toAddArgs(text, () -> {
-                try {
-                    Object path = a.getPotentialContainerPath.invoke(a.getWorldStateUpdater.invoke(session));
-                    return (String) a.getSharedDestinationDetails.invoke(sharing,
-                            a.getWorldContainer.invoke(manager, path));
-                } catch (ReflectiveOperationException e) {
-                    throw new IllegalStateException(e);
-                }
-            });
-            SyncProtocol.SharedWaypoint shared = args == null ? null : SyncProtocol.parseAddArgs(args);
-            if (shared == null) {
-                AsutanTweaks.LOGGER.info("[XaeroWaypointSync] Ignoring a malformed shared waypoint: {}", text);
-                return null;
-            }
-            Object world = a.getCurrentWorld.invoke(manager);
-            if (shared.destination() != null) {
-                // Logs why itself when it returns null.
-                world = a.getReceivedDestinationWorld.invoke(sharing, shared.destination(), world);
-                if (world == null) return null;
-            }
+            Destination destination = destination(a, session, text);
+            if (destination == null) return null;
+            SyncProtocol.SharedWaypoint shared = destination.shared();
+            Object world = destination.world();
 
             for (Object set : (Iterable<?>) a.getIterableWaypointSets.invoke(world)) {
                 for (Object w : (Iterable<?>) a.getWaypoints.invoke(set)) {
                     if (bound.contains(w) || (Boolean) a.isTemporary.invoke(w)) continue;
-                    if (shared.name().equals(a.getName.invoke(w))
-                            && (Integer) a.getX.invoke(w) == shared.x()
-                            && (Integer) a.getY.invoke(w) == shared.y()
-                            && (Integer) a.getZ.invoke(w) == shared.z()) {
+                    if (sameNameAndPosition(a, w, shared)) {
                         return new Added(new Binding(session, world, w), false);
                     }
                 }
@@ -239,6 +223,75 @@ final class XaeroSharedWaypoints {
             fail(e);
             return null;
         }
+    }
+
+    /**
+     * Takes every waypoint with the shared waypoint's name and x, y, z that is not in
+     * {@code bound} out of its destination world, the world {@link #add} would put it in.
+     * The world is not saved here.
+     *
+     * @return the world when a waypoint was taken out of it, so it needs saving, else null
+     */
+    static Object removeUnbound(Object session, String text, Set<Object> bound) {
+        Api a = api();
+        if (a == null) return null;
+        try {
+            Destination destination = destination(a, session, text);
+            if (destination == null) return null;
+            boolean removed = false;
+            for (Object set : (Iterable<?>) a.getIterableWaypointSets.invoke(destination.world())) {
+                List<Object> found = new ArrayList<>();
+                for (Object w : (Iterable<?>) a.getWaypoints.invoke(set)) {
+                    if (!bound.contains(w) && sameNameAndPosition(a, w, destination.shared())) found.add(w);
+                }
+                // Taken out after the loop: the set's waypoints are an ArrayList.
+                for (Object w : found) a.setRemove.invoke(set, w);
+                if (!found.isEmpty()) removed = true;
+            }
+            return removed ? destination.world() : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            fail(e);
+            return null;
+        }
+    }
+
+    /**
+     * Reads the share text and finds the world it goes to, as onWaypointAdd does.
+     *
+     * @return null when the text is malformed or Xaero's Minimap refuses the destination
+     */
+    private static Destination destination(Api a, Object session, String text) throws ReflectiveOperationException {
+        Object manager = a.getWorldManager.invoke(session);
+        Object sharing = a.getSharing.invoke(a.getWaypointSession.invoke(session));
+        String[] args = SyncProtocol.toAddArgs(text, () -> {
+            try {
+                Object path = a.getPotentialContainerPath.invoke(a.getWorldStateUpdater.invoke(session));
+                return (String) a.getSharedDestinationDetails.invoke(sharing,
+                        a.getWorldContainer.invoke(manager, path));
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        SyncProtocol.SharedWaypoint shared = args == null ? null : SyncProtocol.parseAddArgs(args);
+        if (shared == null) {
+            AsutanTweaks.LOGGER.info("[XaeroWaypointSync] Ignoring a malformed shared waypoint: {}", text);
+            return null;
+        }
+        Object world = a.getCurrentWorld.invoke(manager);
+        if (shared.destination() != null) {
+            // Logs why itself when it returns null.
+            world = a.getReceivedDestinationWorld.invoke(sharing, shared.destination(), world);
+            if (world == null) return null;
+        }
+        return new Destination(shared, world);
+    }
+
+    private static boolean sameNameAndPosition(Api a, Object waypoint, SyncProtocol.SharedWaypoint shared)
+            throws ReflectiveOperationException {
+        return shared.name().equals(a.getName.invoke(waypoint))
+                && (Integer) a.getX.invoke(waypoint) == shared.x()
+                && (Integer) a.getY.invoke(waypoint) == shared.y()
+                && (Integer) a.getZ.invoke(waypoint) == shared.z();
     }
 
     /**

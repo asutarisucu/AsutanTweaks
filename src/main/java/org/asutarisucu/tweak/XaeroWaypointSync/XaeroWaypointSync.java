@@ -30,12 +30,14 @@ import net.minecraft.client.MinecraftClient;
  * server answers with every record. Each record is tied to a waypoint in Xaero's
  * Minimap by its id. When a tied waypoint is deleted in Xaero's Minimap,
  * {@code xaeroWaypoint remove <id>} is sent so the server removes it for everyone.
+ * Records removed while this client was away come with the answer to sync; the
+ * untied waypoints with their name and x, y, z are deleted from Xaero's Minimap.
  */
 public final class XaeroWaypointSync {
 
     private static final int CHECK_INTERVAL_TICKS = 20;
 
-    /** Received adds and removes, in order, until Xaero's Minimap can take them. */
+    /** Received messages, in order, until Xaero's Minimap can take them. */
     private static final List<SyncProtocol.Message> pending = new ArrayList<>();
     private static final Map<String, XaeroSharedWaypoints.Binding> bindings = new LinkedHashMap<>();
     private static boolean syncSent;
@@ -68,7 +70,7 @@ public final class XaeroWaypointSync {
             AsutanTweaks.LOGGER.info("[XaeroWaypointSync] Ignoring a malformed message: {}", text);
             return true;
         }
-        if (!message.isAdd()) pending.removeIf(m -> m.isAdd() && m.id().equals(message.id()));
+        if (message.kind() == SyncProtocol.Kind.REMOVE) pending.removeIf(m -> m.isAdd() && m.id().equals(message.id()));
         pending.add(message);
         return true;
     }
@@ -112,11 +114,14 @@ public final class XaeroWaypointSync {
                 bindings.put(message.id(), added.binding());
                 bound.add(added.binding().waypoint());
                 if (added.created()) changed.add(added.binding().world());
-            } else {
+            } else if (message.kind() == SyncProtocol.Kind.REMOVE) {
                 XaeroSharedWaypoints.Binding binding = bindings.remove(message.id());
                 if (binding == null) continue;
                 bound.remove(binding.waypoint());
                 if (XaeroSharedWaypoints.remove(binding)) changed.add(binding.world());
+            } else {
+                Object world = XaeroSharedWaypoints.removeUnbound(session, message.text(), bound);
+                if (world != null) changed.add(world);
             }
         }
         pending.clear();
