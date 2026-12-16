@@ -3,7 +3,6 @@ package org.asutarisucu.tweak.XaeroWaypointSync;
 import com.mojang.brigadier.tree.CommandNode;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import org.asutarisucu.AsutanTweaks;
 import org.asutarisucu.Configs.Feature;
 
@@ -40,6 +39,8 @@ public final class XaeroWaypointSync {
     private static final List<SyncProtocol.Message> pending = new ArrayList<>();
     private static final Map<String, XaeroSharedWaypoints.Binding> bindings = new LinkedHashMap<>();
     private static boolean syncSent;
+    /** The connection the state above belongs to. */
+    private static Object connection;
     private static int checkCountdown;
 
     private XaeroWaypointSync() {}
@@ -48,8 +49,6 @@ public final class XaeroWaypointSync {
         BlocksChannel.register();
         ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> !onMessage(message.getString()));
         ClientTickEvents.END_CLIENT_TICK.register(client -> tick(client.player != null));
-        // DISCONNECT fires on the Netty IO thread.
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(XaeroWaypointSync::reset));
     }
 
     /** @return whether the message belongs to the sync, which keeps it out of chat even while the feature is off */
@@ -67,6 +66,13 @@ public final class XaeroWaypointSync {
     }
 
     private static void tick(boolean inWorld) {
+        // Not ClientPlayConnectionEvents.DISCONNECT: it fires on the Netty IO thread, and the
+        // task it hands to the client can be dropped by the dropAllTasks of Minecraft.disconnect.
+        Object current = currentConnection();
+        if (current != connection) {
+            reset();
+            connection = current;
+        }
         if (!Feature.XAERO_WAYPOINT_SYNC.isEnabled()) {
             // Records shared while it was off are fetched again when it is turned on.
             syncSent = false;
@@ -207,6 +213,10 @@ public final class XaeroWaypointSync {
     }
 
 //#if MC < 260100
+    private static Object currentConnection() {
+        return MinecraftClient.getInstance().getNetworkHandler();
+    }
+
     private static boolean hasServerCommand(String... children) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null || mc.player.networkHandler == null) return false;
@@ -218,6 +228,10 @@ public final class XaeroWaypointSync {
         if (mc.player != null && mc.player.networkHandler != null) mc.player.networkHandler.sendChatCommand(command);
     }
 //#else
+//$$ private static Object currentConnection() {
+//$$     return Minecraft.getInstance().getConnection();
+//$$ }
+//$$
 //$$ private static boolean hasServerCommand(String... children) {
 //$$     Minecraft mc = Minecraft.getInstance();
 //$$     if (mc.player == null || mc.player.connection == null) return false;
