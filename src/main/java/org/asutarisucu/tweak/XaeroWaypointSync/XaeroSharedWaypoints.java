@@ -33,6 +33,7 @@ import java.util.Set;
  * Xaeros_Minimap_25.0.0_Fabric_1.19.4.jar, in
  * xaero/hud/minimap/waypoint/WaypointSharingHandler.class,
  * xaero/common/events/ClientEvents.class, xaero/common/gui/GuiAddWaypoint.class,
+ * xaero/common/gui/GuiWaypoints.class,
  * xaero/hud/minimap/BuiltInHudModules.class, xaero/hud/module/HudModule.class,
  * xaero/hud/minimap/module/MinimapSession.class,
  * xaero/hud/minimap/waypoint/WaypointSession.class,
@@ -69,7 +70,11 @@ final class XaeroSharedWaypoints {
     enum State {
         /** The waypoint is still in one of its world's sets. */
         PRESENT,
-        /** The waypoint is in none of its world's sets. */
+        /**
+         * The waypoint is in none of its world's sets, or is temporary. The Delete button of
+         * GuiWaypoints only makes a waypoint temporary (it is then not saved), and takes it
+         * out of its set only when pressed on one that is temporary already.
+         */
         GONE,
         /** The session or world is no longer the one Xaero's Minimap uses, so nothing can be said. */
         STALE
@@ -82,7 +87,7 @@ final class XaeroSharedWaypoints {
                 getPotentialContainerPath, getCurrentWorld, getWorldContainer, getWorldContainerNullable,
                 getSharedDestinationDetails, getReceivedDestinationWorld, getIterableWaypointSets,
                 getCurrentWaypointSet, getContainer, getContainerPath, getWorlds, getWaypoints, setAdd,
-                setRemove, getName, getX, getY, getZ, setRotation, setYaw, colorValues, colorFromIndex,
+                setRemove, getName, getX, getY, getZ, isTemporary, setRotation, setYaw, colorValues, colorFromIndex,
                 colorGetRandom, saveWorld, getDimensionHelper, getDimCoordinateScale;
         final Constructor<?> newWaypoint;
         final Object normal;
@@ -133,6 +138,7 @@ final class XaeroSharedWaypoints {
             getX = waypoint.getMethod("getX");
             getY = waypoint.getMethod("getY");
             getZ = waypoint.getMethod("getZ");
+            isTemporary = waypoint.getMethod("isTemporary");
             setRotation = waypoint.getMethod("setRotation", boolean.class);
             setYaw = waypoint.getMethod("setYaw", int.class);
             colorValues = color.getMethod("values");
@@ -176,7 +182,7 @@ final class XaeroSharedWaypoints {
 
     /**
      * Binds the shared waypoint to a waypoint in its destination world: one already
-     * there with the same name and x, y, z that is not in {@code bound}, else a new one
+     * there with the same name and x, y, z that is neither in {@code bound} nor temporary, else a new one
      * added to the world's current set. The world is not saved here.
      *
      * @return null when the text is malformed, Xaero's Minimap refuses the destination,
@@ -211,7 +217,7 @@ final class XaeroSharedWaypoints {
 
             for (Object set : (Iterable<?>) a.getIterableWaypointSets.invoke(world)) {
                 for (Object w : (Iterable<?>) a.getWaypoints.invoke(set)) {
-                    if (bound.contains(w)) continue;
+                    if (bound.contains(w) || (Boolean) a.isTemporary.invoke(w)) continue;
                     if (shared.name().equals(a.getName.invoke(w))
                             && (Integer) a.getX.invoke(w) == shared.x()
                             && (Integer) a.getY.invoke(w) == shared.y()
@@ -320,7 +326,9 @@ final class XaeroSharedWaypoints {
             if (!inContainer) return State.STALE;
             for (Object set : (Iterable<?>) a.getIterableWaypointSets.invoke(binding.world())) {
                 for (Object w : (Iterable<?>) a.getWaypoints.invoke(set)) {
-                    if (w == binding.waypoint()) return State.PRESENT;
+                    if (w == binding.waypoint()) {
+                        return (Boolean) a.isTemporary.invoke(w) ? State.GONE : State.PRESENT;
+                    }
                 }
             }
             return State.GONE;
