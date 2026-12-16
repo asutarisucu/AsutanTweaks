@@ -1,7 +1,6 @@
 package org.asutarisucu.tweak.TrencherVerify;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import org.asutarisucu.Configs.Configs;
@@ -140,10 +139,11 @@ import java.util.Set;
  * in the queue and are read when the player comes near, so the list and the
  * outlines fill in as the player moves along the area.
  *
- * With Area Source on Waypoint, only the blocks AsutanCarpet keeps for the
- * waypoints shared in the player's dimension are looked at, and only the chunks
- * holding them are queued. Lava positions count as lava while they still are;
- * the others are listed by type like any other block.
+ * With Area Source on Waypoint, the blocks AsutanCarpet keeps for the
+ * waypoints shared in the player's dimension are listed as the server sent
+ * them, without waiting for their chunks: lava positions as lava, the others
+ * by the default state of their block. Once a chunk is loaded, a position
+ * whose block has changed to another block is dropped.
  */
 public final class TrencherVerifier {
 
@@ -243,10 +243,8 @@ public final class TrencherVerifier {
         private final int stackHeight;
         /** Chunk keys (x, z packed as in ChunkPos) still to be read. */
         private final LongArrayList pending = new LongArrayList();
-        /** On a waypoint run, the positions to read in each chunk; null on an area run. */
-        private final Map<Long, LongArrayList> targets;
-        /** On a waypoint run, the positions the server keeps as lava. */
-        private final LongOpenHashSet lavaTargets;
+        /** On a waypoint run, the entry owning each entry's position list; null on an area run. */
+        private final Map<LongArrayList, Entry> byPositions;
 
         private Result(int minX, int minZ, int maxX, int maxZ, boolean widthIsZ, LavaCheck lavaCheck,
                        int bottom, int top, int maxY, int stackHeight, Object world) {
@@ -264,8 +262,7 @@ public final class TrencherVerifier {
             this.maxY = maxY;
             this.stackHeight = stackHeight;
             this.world = world;
-            this.targets = null;
-            this.lavaTargets = null;
+            this.byPositions = null;
             for (int cx = scanMinX() >> 4; cx <= scanMaxX() >> 4; cx++) {
                 for (int cz = scanMinZ() >> 4; cz <= scanMaxZ() >> 4; cz++) {
                     pending.add(chunkKey(cx, cz));
@@ -277,16 +274,15 @@ public final class TrencherVerifier {
         /** A run over the given blocks only. Width and length are those of the box around them. */
         private Result(List<SyncProtocol.BlockEntry> blocks, int maxY, Object world) {
             int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-            this.targets = new HashMap<>();
-            this.lavaTargets = new LongOpenHashSet();
+            this.byPositions = new IdentityHashMap<>();
+            boolean anyLava = false;
             for (SyncProtocol.BlockEntry b : blocks) {
                 BlockPos p = unpack(b.pos());
                 minX = Math.min(minX, p.getX());
                 minZ = Math.min(minZ, p.getZ());
                 maxX = Math.max(maxX, p.getX());
                 maxZ = Math.max(maxZ, p.getZ());
-                targets.computeIfAbsent(chunkKey(p.getX() >> 4, p.getZ() >> 4), k -> new LongArrayList()).add(b.pos());
-                if (b.block().equals(SyncProtocol.LAVA)) lavaTargets.add(b.pos());
+                if (b.block().equals(SyncProtocol.LAVA)) anyLava = true;
             }
             boolean empty = blocks.isEmpty();
             this.minX = empty ? 0 : minX;
@@ -297,14 +293,14 @@ public final class TrencherVerifier {
             this.width = Math.min(sizeX, sizeZ);
             this.length = Math.max(sizeX, sizeZ);
             this.widthIsZ = sizeX >= sizeZ;
-            this.lavaCheck = lavaTargets.isEmpty() ? LavaCheck.NONE : LavaCheck.INSIDE_AND_OUTSIDE;
+            this.lavaCheck = anyLava ? LavaCheck.INSIDE_AND_OUTSIDE : LavaCheck.NONE;
             this.bottom = 0;
             this.top = 0;
             this.maxY = maxY;
             this.stackHeight = Integer.MAX_VALUE;
             this.world = world;
-            pending.addAll(targets.keySet());
-            this.totalChunks = pending.size();
+            // Nothing is read from chunks, so there is nothing to queue.
+            this.totalChunks = 0;
         }
 
         private int pad() { return lavaCheck == LavaCheck.NONE ? 0 : 1; }
@@ -667,6 +663,7 @@ public final class TrencherVerifier {
                 if (blocks != null) {
                     waypointWorld = null;
                     result = new Result(blocks, Configs.Generic.TRENCHER_MAX_Y.getIntegerValue(), world);
+                    addBlocks(result, blocks, world);
                     rebuildHighlight();
                 }
             }
@@ -705,34 +702,6 @@ public final class TrencherVerifier {
 //$$     LevelChunk chunk = world.getChunk(cx, cz);
 //$$     BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 //#endif
-        if (r.targets != null) {
-            LongArrayList positions = r.targets.get(chunkKey(cx, cz));
-            for (int i = 0; i < positions.size(); i++) {
-                long packed = positions.getLong(i);
-                BlockPos at = unpack(packed);
-                BlockState state = chunk.getBlockState(at);
-                if (r.lavaTargets.contains(packed)) {
-//#if MC < 260100
-                    if (state.getFluidState().isIn(FluidTags.LAVA)) {
-//#else
-//$$                 if (state.getFluidState().is(FluidTags.LAVA)) {
-//#endif
-                        r.lava.add(packed);
-                        if (lavaSelected) highlightedLava.add(at);
-                    }
-                    continue;
-                }
-                if (state.isAir()) continue;
-                Entry e = r.byState.get(state);
-                if (e == null) {
-                    e = entryFor(r, state, world, at);
-                    r.byState.put(state, e);
-                }
-                e.positions.add(packed);
-                if (isSelected(e)) highlighted.put(at, e);
-            }
-            return;
-        }
         int x0 = Math.max(r.scanMinX(), cx << 4), x1 = Math.min(r.scanMaxX(), (cx << 4) + 15);
         int z0 = Math.max(r.scanMinZ(), cz << 4), z1 = Math.min(r.scanMaxZ(), (cz << 4) + 15);
         for (int x = x0; x <= x1; x++) {
@@ -788,6 +757,44 @@ public final class TrencherVerifier {
                 }
                 if (inside) addStack(r, x, z, runBottom, run);
             }
+        }
+    }
+
+    /** Block of each registry id, filled on the first waypoint run. */
+    private static Map<String, Block> blocksById;
+
+    /**
+     * Lists the blocks the server sent for a waypoint run as they are, without
+     * reading the world: lava as lava, the others by their block's default state.
+     * Ids of blocks this client does not know are skipped.
+     */
+//#if MC < 260100
+    private static void addBlocks(Result r, List<SyncProtocol.BlockEntry> blocks, ClientWorld world) {
+        if (blocksById == null) {
+            blocksById = new HashMap<>();
+            for (Block block : Registries.BLOCK) blocksById.put(blockId(block), block);
+        }
+//#else
+//$$ private static void addBlocks(Result r, List<SyncProtocol.BlockEntry> blocks, ClientLevel world) {
+//$$     if (blocksById == null) {
+//$$         blocksById = new HashMap<>();
+//$$         for (Block block : BuiltInRegistries.BLOCK) blocksById.put(blockId(block), block);
+//$$     }
+//#endif
+        for (SyncProtocol.BlockEntry b : blocks) {
+            if (b.block().equals(SyncProtocol.LAVA)) {
+                r.lava.add(b.pos());
+                continue;
+            }
+            Block block = blocksById.get(b.block());
+            if (block == null) continue;
+//#if MC < 260100
+            Entry e = entryFor(r, block.getDefaultState(), world, unpack(b.pos()));
+//#else
+//$$        Entry e = entryFor(r, block.defaultBlockState(), world, unpack(b.pos()));
+//#endif
+            e.positions.add(b.pos());
+            r.byPositions.put(e.positions, e);
         }
     }
 
@@ -853,7 +860,8 @@ public final class TrencherVerifier {
     /**
      * Looks at a slice of the found positions and drops the ones whose block is
      * no longer what was found there, so a removed block loses its fill and its
-     * place on a waypoint. Positions in unloaded chunks are left as they are.
+     * place on a waypoint. On a waypoint run that means another block. Positions
+     * in unloaded chunks are left as they are.
      */
 //#if MC < 260100
     private static void sweep(Result r, ClientWorld world) {
@@ -898,6 +906,10 @@ public final class TrencherVerifier {
             } else if (from == r.stacks) {
                 gone = !falls(state.getBlock());
                 if (gone) highlightedStacks.remove(pos);
+            } else if (r.byPositions != null) {
+                // A waypoint run's cards were made from default states, so only a change of block counts.
+                gone = state.getBlock() != r.byPositions.get(from).block;
+                if (gone) highlighted.remove(pos);
             } else {
                 Entry e = r.byState.get(state);
                 gone = e == null || e.positions != from;
