@@ -1,5 +1,6 @@
 package org.asutarisucu.tweak.TrencherVerify;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
@@ -112,6 +113,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongFunction;
 
 /**
  * Checks the ground a Trencher will dig for blocks that get in its way.
@@ -241,6 +243,8 @@ public final class TrencherVerifier {
         /** Falling blocks in columns at least {@link #stackHeight} tall inside the area. */
         private final LongArrayList stacks = new LongArrayList();
         private final int stackHeight;
+        /** Block found at each position of {@link #above} and {@link #stacks}, sent when they are shared. */
+        private final Long2ObjectOpenHashMap<Block> blockAt = new Long2ObjectOpenHashMap<>();
         /** Chunk keys (x, z packed as in ChunkPos) still to be read. */
         private final LongArrayList pending = new LongArrayList();
         /** On a waypoint run, the entry owning each entry's position list; null on an area run. */
@@ -451,21 +455,27 @@ public final class TrencherVerifier {
 
     /** Puts a temporary Xaero's Minimap waypoint on each group of the entry's blocks. */
     public static WaypointResult addWaypoints(Entry e, String name) {
-        return addWaypoints(e.positions, name);
+        String id = blockId(e.block);
+        return addWaypoints(e.positions, pos -> id, name);
     }
 
     /** Same as {@link #addWaypoints(Entry, String)} for the "lava", "above" or "stack" card. */
     public static WaypointResult addWaypoints(String fixedId, String name) {
         Result r = result;
         if (r == null) return new WaypointResult(0, 0, 0);
-        return addWaypoints(switch (fixedId) {
-            case "lava" -> r.lava;
-            case "above" -> r.above;
-            default -> r.stacks;
-        }, name);
+        LongFunction<String> blockOf = pos -> {
+            Block b = r.blockAt.get(pos);
+            return b == null ? null : blockId(b);
+        };
+        return switch (fixedId) {
+            case "lava" -> addWaypoints(r.lava, pos -> SyncProtocol.LAVA, name);
+            case "above" -> addWaypoints(r.above, blockOf, name);
+            default -> addWaypoints(r.stacks, blockOf, name);
+        };
     }
 
-    private static WaypointResult addWaypoints(LongArrayList positions, String name) {
+    /** @param blockOf the block id shared for each position, as found by the run */
+    private static WaypointResult addWaypoints(LongArrayList positions, LongFunction<String> blockOf, String name) {
         if (!sameWorld()) return WAYPOINTS_UNAVAILABLE;
 //#if MC < 260100
         double scale = MinecraftClient.getInstance().world.getDimension().coordinateScale();
@@ -477,7 +487,7 @@ public final class TrencherVerifier {
             for (XaeroWaypoints.Group g : groups(positions)) {
                 share.add(new XaeroWaypointSync.BlockGroup(g.x(), g.y(), g.z(), g.blocks()));
             }
-            int shared = XaeroWaypointSync.shareBlocks(share, positions == result.lava, name, scale);
+            int shared = XaeroWaypointSync.shareBlocks(share, blockOf, name, scale);
             if (shared >= 0) return new WaypointResult(0, 0, 0, shared);
             if (shared != XaeroWaypointSync.PAYLOAD_FAILED) return WAYPOINTS_UNAVAILABLE;
         }
@@ -719,7 +729,7 @@ public final class TrencherVerifier {
                         if (falls(state.getBlock())) {
                             if (run++ == 0) runBottom = y;
                         } else {
-                            addStack(r, x, z, runBottom, run);
+                            addStack(r, chunk, x, z, runBottom, run);
                             run = 0;
                         }
                     }
@@ -734,6 +744,7 @@ public final class TrencherVerifier {
 //#endif
                         if (leftOutAbove(state)) continue;
                         r.above.add(packed);
+                        r.blockAt.put(packed, state.getBlock());
                         if (aboveSelected) highlightedAbove.add(unpack(packed));
                         continue;
                     }
@@ -755,7 +766,7 @@ public final class TrencherVerifier {
                         if (lavaSelected) highlightedLava.add(unpack(packed));
                     }
                 }
-                if (inside) addStack(r, x, z, runBottom, run);
+                if (inside) addStack(r, chunk, x, z, runBottom, run);
             }
         }
     }
@@ -799,11 +810,16 @@ public final class TrencherVerifier {
     }
 
     /** Keeps a column of {@code height} falling blocks from {@code y0} up when it is tall enough. */
-    private static void addStack(Result r, int x, int z, int y0, int height) {
+//#if MC < 260100
+    private static void addStack(Result r, WorldChunk chunk, int x, int z, int y0, int height) {
+//#else
+//$$ private static void addStack(Result r, LevelChunk chunk, int x, int z, int y0, int height) {
+//#endif
         if (height < r.stackHeight) return;
         for (int y = y0; y < y0 + height; y++) {
             long packed = BlockPos.asLong(x, y, z);
             r.stacks.add(packed);
+            r.blockAt.put(packed, chunk.getBlockState(unpack(packed)).getBlock());
             if (stackSelected) highlightedStacks.add(unpack(packed));
         }
     }

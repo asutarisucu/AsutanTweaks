@@ -9,25 +9,16 @@ import java.util.List;
 
 //#if MC < 12005
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
-import net.minecraft.client.MinecraftClient;
 import net.minecraft.network.PacketByteBuf;
-import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
 //#elseif MC < 260100
 //$$ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-//$$ import net.minecraft.client.MinecraftClient;
 //$$ import net.minecraft.network.PacketByteBuf;
 //$$ import net.minecraft.network.codec.PacketCodec;
 //$$ import net.minecraft.network.packet.CustomPayload;
-//$$ import net.minecraft.registry.Registries;
 //$$ import net.minecraft.util.Identifier;
-//$$ import net.minecraft.util.math.BlockPos;
 //#else
 //$$ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-//$$ import net.minecraft.client.Minecraft;
-//$$ import net.minecraft.core.BlockPos;
-//$$ import net.minecraft.core.registries.BuiltInRegistries;
 //$$ import net.minecraft.network.FriendlyByteBuf;
 //$$ import net.minecraft.network.codec.StreamCodec;
 //$$ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -138,13 +129,6 @@ final class BlocksChannel {
     static void send(Object payload) {
         ClientPlayNetworking.send(ID, (PacketByteBuf) payload);
     }
-
-    /** Registry id of the block at the position in the client's world, or null outside a world. */
-    static String blockId(long pos) {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc.world == null) return null;
-        return Registries.BLOCK.getId(mc.world.getBlockState(BlockPos.fromLong(pos)).getBlock()).toString();
-    }
 //#elseif MC < 260100
 //$$ private static final Identifier ID =
 //#if MC < 12100
@@ -193,12 +177,6 @@ final class BlocksChannel {
 //$$ static void send(Object payload) {
 //$$     ClientPlayNetworking.send((CustomPayload) payload);
 //$$ }
-//$$
-//$$ static String blockId(long pos) {
-//$$     MinecraftClient mc = MinecraftClient.getInstance();
-//$$     if (mc.world == null) return null;
-//$$     return Registries.BLOCK.getId(mc.world.getBlockState(BlockPos.fromLong(pos)).getBlock()).toString();
-//$$ }
 //#else
 //$$ private static final Identifier ID =
 //$$         Identifier.fromNamespaceAndPath(SyncProtocol.BLOCKS_NAMESPACE, SyncProtocol.BLOCKS_PATH);
@@ -242,12 +220,6 @@ final class BlocksChannel {
 //$$
 //$$ static void send(Object payload) {
 //$$     ClientPlayNetworking.send((CustomPacketPayload) payload);
-//$$ }
-//$$
-//$$ static String blockId(long pos) {
-//$$     Minecraft mc = Minecraft.getInstance();
-//$$     if (mc.level == null) return null;
-//$$     return BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(BlockPos.of(pos)).getBlock()).toString();
 //$$ }
 //#endif
 }

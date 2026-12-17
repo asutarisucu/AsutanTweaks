@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongFunction;
 
 //#if MC < 260100
 import net.minecraft.client.MinecraftClient;
@@ -168,12 +169,14 @@ public final class XaeroWaypointSync {
      * Sends each group with blocks to the server, named like Trencher Verify's own
      * waypoints, e.g. "Obsidian (3)". The waypoints come back with the server's add.
      *
-     * @param lava     whether the blocks are lava found by Trencher Verify, sent as {@link SyncProtocol#LAVA}
+     * @param blockOf  the block id sent for each position, {@link SyncProtocol#LAVA} for lava. It is the
+     *                 block Trencher Verify found there, not read again from the world: a chunk the
+     *                 client has dropped since reads as air, and the server would then take the block as gone.
      * @param dimScale coordinate scale of the player's dimension
      * @return how many groups were sent, -1 when Xaero's Minimap cannot say where they go,
      *         or {@link #PAYLOAD_FAILED} when a payload could not be made and nothing was sent
      */
-    public static int shareBlocks(List<BlockGroup> groups, boolean lava, String card, double dimScale) {
+    public static int shareBlocks(List<BlockGroup> groups, LongFunction<String> blockOf, String card, double dimScale) {
         Object session = XaeroSharedWaypoints.usableSession();
         XaeroSharedWaypoints.ShareTarget target =
                 session == null ? null : XaeroSharedWaypoints.shareTarget(session, dimScale);
@@ -185,7 +188,7 @@ public final class XaeroWaypointSync {
         for (BlockGroup g : groups) {
             List<SyncProtocol.BlockEntry> entries = new ArrayList<>();
             for (long pos : g.blocks()) {
-                String block = lava ? SyncProtocol.LAVA : BlocksChannel.blockId(pos);
+                String block = blockOf.apply(pos);
                 if (block == null) return -1;
                 entries.add(new SyncProtocol.BlockEntry(pos, block));
             }
